@@ -10,3 +10,8 @@ The node side (step 1, `set bridge on`) stays here in the firmware: `src/bridge.
 
 What users can type once nets are bridged: `@CALL text` reaches a call on another net,
 `@ALL text` goes to every net, `#NETB text` (or `#NETB,NETC text`) goes to the named nets.
+
+## Contact
+
+- Martin, W6MRR: W6MRR@ARRL.net
+- SF-HAB: https://SF-HAB.org

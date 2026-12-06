@@ -219,3 +219,8 @@ test/host/test_bridgeframe.cpp  $FHB frame checksum and parsing (same vector as 
 test/host/sim/     12-node simulation of the net manager (join, growth, duplicate
                    names, failover, two nets merging, long-text slot grants); see sim_main.cpp for the build
 ```
+
+## Contact
+
+- Martin, W6MRR: W6MRR@ARRL.net
+- SF-HAB: https://SF-HAB.org
