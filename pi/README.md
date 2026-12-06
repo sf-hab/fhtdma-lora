@@ -12,7 +12,7 @@ This covers the first three steps of the high node plan:
    keeps the call-sign directory, routes between nets on the same Pi.
 3. **Two or more Pis linked by Ethernet**: UDP between known peers (no central
    server), message IDs and hop counts against duplicates and loops, `@CALL` and
-   `@ALL` across nets, delivery reports.
+   `@ALL` across nets, `#NET` texts to named nets, delivery reports.
 
 Steps 4 to 6 (5.8 GHz radios, hardening for a remote site, the first real site) come later.
 
@@ -22,9 +22,15 @@ Steps 4 to 6 (5.8 GHz radios, hardening for a remote site, the first real site) 
 |---|---|
 | `@KD2ABC are you there?` (KD2ABC is on net B) | The bridge node on net A acknowledges it at once (`[delivered to KD2ABC]`). Net B shows `@KD2ABC <W6MRR@NETA> are you there?`. When KD2ABC's node acknowledges, net A gets `@W6MRR [KD2ABC got it on NETB]` (or `did not answer`). |
 | `@ALL net check` | Every other net shows `<W6MRR@NETA> net check`. |
+| `#NETB status at 5` | Net NETB shows `<W6MRR@NETA> status at 5`; net A then gets `@W6MRR [NETB: heard by 3]`. Several nets: `#NETB,NETC status at 5` (commas, no spaces). An unknown net gets `[bridge: net NETX not found]`. `#ALL` is the same as `@ALL`. |
 | `@NOBODY hi` (call not known anywhere) | `@W6MRR [bridge: NOBODY not found]`, at most once per 10 min per sender and call. |
 | `@N0XYZ hi` (N0XYZ on the same net) | Nothing extra: the radio already delivered it. |
-| a plain text without `@` | Stays in its own net. |
+| a plain text without `@` or `#` | Stays in its own net. |
+
+`@` is always a person's call sign and `#` always a net call (what `set call` holds on that
+net's nodes), so the two never get mixed up, even when a net call looks like a call sign.
+A `#` text is an ordinary broadcast in its own net (everyone there sees it too); only
+texts, never voice, cross between nets.
 
 Position reports are logged to `positions.csv` but not passed between nets yet.
 Voice is never bridged (slot timing doesn't line up between nets).

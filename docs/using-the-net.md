@@ -103,6 +103,10 @@ still sees it, but only KD2ABC acknowledges it:
 [not acknowledged by KD2ABC after 3 tries] "@KD2ABC meet at..."
 ```
 
+**Other nets (with a [Pi bridge](../pi/README.md)):** `@CALL` also reaches a node on another
+net joined by a bridge, `@ALL text` goes to every net, and `#NETB text` (or `#NETB,NETC text`)
+goes to the nets with those net calls. `@` is always a call sign, `#` always a net call.
+
 If nobody acknowledges a text (for a directed one: if the addressee doesn't), it is sent
 again with the same sequence number, up to `set retries` more times (0-5, default 2).
 Receivers show a repeated text once but acknowledge every copy, in case their first

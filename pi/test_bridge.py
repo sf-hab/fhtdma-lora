@@ -119,6 +119,9 @@ def test_frames():
     assert fb.parse("$FHB,WHO*31") is None
     assert fb.addressee("@kd2abc, hi") == ("KD2ABC", "hi")
     assert fb.addressee("hello") == (None, "hello")
+    assert fb.net_prefix("#netb,NETC, hi there") == (["NETB", "NETC"], "hi there")
+    assert fb.net_prefix("#SF-HAB") == (["SF-HAB"], "")
+    assert fb.net_prefix("hello #NETB") == ([], "hello #NETB")
     print("1. frames and addressing OK")
 
 
@@ -161,6 +164,16 @@ def test_two_pis():
     assert len(nb.sent) == 1 and len(na.sent) == 3, (nb.sent, na.sent)
     print("6. local, bridge-sent and plain texts not routed")
 
+    na.hear("W6MRR", "#NETB,NOWHERE status at 5")
+    wait_for(lambda: len(nb.sent) >= 2 and len(na.sent) >= 5, "#NET text and replies")
+    assert nb.sent[1] == "<W6MRR@NETA> status at 5", nb.sent
+    assert "@W6MRR [bridge: net NOWHERE not found]" in na.sent[3:5], na.sent
+    assert "@W6MRR [NETB: heard by 1]" in na.sent[3:5], na.sent
+    na.hear("W6MRR", "#NETA own net only")
+    time.sleep(0.4)
+    assert len(nb.sent) == 2 and len(na.sent) == 5
+    print("6b. #NET prefix:", nb.sent[1], "/", na.sent[3], "/", na.sent[4])
+
     # The same UDP message twice (as if it took two paths): delivered once.
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     s.bind(("127.0.0.1", 0))
@@ -169,7 +182,7 @@ def test_two_pis():
          "text": "dup test", "frm": "PIX"}
     for _ in range(2):
         s.sendto(json.dumps(m).encode(), ("127.0.0.1", b.udp_port))
-    wait_for(lambda: len(nb.sent) >= 2, "dup test")
+    wait_for(lambda: len(nb.sent) >= 3, "dup test")
     time.sleep(0.4)
     assert [t for t in nb.sent if "dup test" in t] == ["@KD2ABC <AA1AA@NETX> dup test"], nb.sent
     print("7. duplicate UDP message delivered once")
@@ -197,6 +210,12 @@ def test_ring():
     wait_for(lambda: len(n[2].sent) >= 2 and n[1].sent[1:], "ring @CALL")
     assert n[2].sent[1] == "@USER2 <USER1@NET1> via ring" and n[1].sent[1] == "@USER1 [USER2 got it on NET2]"
     print("10. ring @CALL and report:", n[2].sent[1], "/", n[1].sent[1])
+    n[2].hear("USER2", "#NET0,NET1 two nets")
+    wait_for(lambda: len(n[0].sent) >= 1 and len(n[1].sent) >= 3 and len(n[2].sent) >= 4, "ring #NET0,NET1")
+    time.sleep(0.6)
+    assert n[0].sent == ["<USER2@NET2> two nets"] and n[1].sent[2] == "<USER2@NET2> two nets", (n[0].sent, n[1].sent)
+    assert sorted(n[2].sent[2:]) == ["@USER2 [NET0: heard by 1]", "@USER2 [NET1: heard by 1]"], n[2].sent
+    print("10b. ring #NET0,NET1: once on each, two reports")
 
 
 def test_one_pi_two_nets():

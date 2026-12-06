@@ -2,6 +2,10 @@
 
 [Back to the README](../README.md)
 
+**Pi bridge 1.1** (no firmware change): `#NETB text` or `#NETB,NETC text` sends a text to
+the named nets through the Pi bridges, with a "heard by" report per net. `@` stays for call
+signs, `#` is for net calls.
+
 **0.25.0:** Pi bridge, high node steps 1 to 3 ([pi/README.md](../pi/README.md)).
 - `set bridge on`: the node talks checksummed `$FHB` lines to a Pi over USB serial (texts
   and positions heard, its net's directory; sends texts for the Pi and reports their

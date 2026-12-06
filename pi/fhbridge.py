@@ -8,7 +8,8 @@ and is one net. The bridge:
   * keeps a call-sign directory of every net it can reach,
   * routes `@CALL text` between nets: to another node on this Pi, or over UDP to
     another Pi (peers are listed with --peer, no central server),
-  * sends `@ALL text` to every net it can reach,
+  * sends `@ALL text` to every net it can reach, and `#NETB,NETC text` to the
+    nets named (a net call after '#', several separated by commas),
   * reports delivery back to the sender ("[KD2ABC got it on NETB]").
 
 Pi-to-Pi messages carry an ID and a hop count, so duplicates and loops are
@@ -30,7 +31,7 @@ import socket
 import threading
 import time
 
-VERSION = "1.0"
+VERSION = "1.1"
 MAX_HOPS = 4            # Pi-to-Pi hops a message or directory entry may travel
 DIR_EXPIRE_S = 120      # forget a remote call not advertised for this long
 SEEN_KEEP_S = 600       # remember message IDs this long (duplicate filter)
@@ -40,6 +41,7 @@ SEND_TRIES = 6
 UNKNOWN_HOLDOFF_S = 600  # "not found" reply at most this often per sender+call
 MAX_REMOTE = 32          # calls a node can acknowledge for (bridge.h MAX_REMOTE)
 TEXT_MAX = 200           # MSG_TEXT_MAX in the firmware
+MAX_NETS = 8             # nets one "#NETB,NETC" prefix may name
 
 log = logging.getLogger("fhbridge")
 
@@ -76,6 +78,19 @@ def parse(line):
 def clean_text(t):
     t = "".join(ch if 32 <= ord(ch) <= 126 else "?" for ch in t)
     return t[:TEXT_MAX]
+
+
+def net_prefix(text):
+    """'#NETB,NETC rest' -> (['NETB', 'NETC'], 'rest'); not a net prefix -> ([], text)."""
+    if not text.startswith("#") or len(text) < 2:
+        return [], text
+    head, _, rest = text[1:].partition(" ")
+    nets = []
+    for n in head.split(","):
+        n = n.strip().upper()
+        if n and n not in nets:
+            nets.append(n)
+    return nets[:MAX_NETS], rest.strip()
 
 
 def addressee(text):
@@ -255,6 +270,7 @@ class Bridge:
             self.peers.append((socket.gethostbyname(host), int(port)))
         self.directory = {}            # call -> {"net", "link" | "peer", "dist", "seen"}
         self.remote_bridges = {}       # bridge node calls learned from peers -> seen
+        self.netdir = {}               # net call reached through a peer -> {"peer", "dist", "seen"}
         self.seen = {}                 # message id -> time
         self.unknown_sent = {}         # (src, to) -> time
         self.counter = 0
@@ -339,6 +355,17 @@ class Bridge:
                 return ("peer", e["peer"])
         return None
 
+    def lookup_net(self, net):
+        """('link', NodeLink) | ('peer', addr) | None for a net call."""
+        with self.lock:
+            for l in self.links:
+                if l.netcall == net:
+                    return ("link", l)
+            e = self.netdir.get(net)
+            if e and time.time() - e["seen"] < DIR_EXPIRE_S:
+                return ("peer", e["peer"])
+        return None
+
     def directory_changed(self):
         self.update_remote_lists()
 
@@ -360,6 +387,10 @@ class Bridge:
     def on_text(self, link, src, text):
         if src in self.bridge_calls():
             return  # sent by a bridge (ours or another Pi's): don't route it again
+        nets, body = net_prefix(text)
+        if nets:
+            self._text_to_nets(link, src, nets, body)
+            return
         to, rest = addressee(text)
         if not to:
             return  # plain broadcast stays in its net
@@ -385,8 +416,47 @@ class Bridge:
         self.seen[msg["id"]] = time.time()
         self._deliver(msg)
 
+    def _text_to_nets(self, link, src, nets, body):
+        """'#NETB,NETC text' heard on link's net: a broadcast on each of those nets."""
+        missing = []
+        for net in nets:
+            if net == link.netcall:
+                continue  # its own net already heard it
+            if net == "ALL":
+                self.counter += 1
+                msg = {"type": "msg", "id": "%s:%d" % (self.name, self.counter), "hops": 0, "src": src,
+                       "srcnet": link.netcall, "to": "ALL", "text": body, "origin": self.name}
+                self.seen[msg["id"]] = time.time()
+                self._deliver_all(msg, from_link=link, from_peer=None)
+                continue
+            if not self.lookup_net(net):
+                missing.append(net)
+                continue
+            self.counter += 1
+            msg = {"type": "msg", "id": "%s:%d" % (self.name, self.counter), "hops": 0, "src": src,
+                   "srcnet": link.netcall, "to": None, "tonet": net, "text": body, "origin": self.name}
+            self.seen[msg["id"]] = time.time()
+            self._deliver(msg)
+        if missing:
+            key = (src, ",".join(missing))
+            if time.time() - self.unknown_sent.get(key, 0) > UNKNOWN_HOLDOFF_S:
+                self.unknown_sent[key] = time.time()
+                link.inject("@%s [bridge: net %s not found]" % (src, ",".join(missing)), {"kind": "notice"})
+
     def _deliver(self, msg):
-        """Route a directed msg (or dlv) one step closer to msg['to']."""
+        """Route a directed msg, net msg or dlv one step closer to where it goes."""
+        if msg.get("tonet"):
+            where = self.lookup_net(msg["tonet"])
+            if not where:
+                log.info("no route to net %s for %s", msg["tonet"], msg["id"])
+                return
+            kind, target = where
+            if kind == "peer":
+                if msg["hops"] < MAX_HOPS:
+                    self._udp_send(dict(msg, hops=msg["hops"] + 1), target)
+            else:
+                target.inject("<%s@%s> %s" % (msg["src"], msg["srcnet"], msg["text"]), {"kind": "netmsg", "msg": msg})
+            return
         where = self.lookup(msg["to"])
         if not where:
             log.info("no route to %s for %s", msg["to"], msg["id"])
@@ -400,6 +470,9 @@ class Bridge:
         elif msg["type"] == "msg":
             target.inject("@%s <%s@%s> %s" % (msg["to"], msg["src"], msg["srcnet"], msg["text"]),
                           {"kind": "msg", "msg": msg})
+        elif msg.get("bynet"):  # dlv for a net text: how many heard it there
+            target.inject("@%s [%s: %s]" % (msg["to"], msg["bynet"], "heard by %d" % msg["heard"] if msg["heard"]
+                                            else "nobody acknowledged"), {"kind": "notice"})
         else:  # dlv: tell the original sender
             target.inject("@%s [%s %s on %s]" % (msg["to"], msg["by"], "got it" if msg["ok"] else "did not answer",
                                                  msg["net"]), {"kind": "notice"})
@@ -417,7 +490,16 @@ class Bridge:
 
     # -- a node finished sending one of our texts
     def on_done(self, link, meta, heard, calls):
-        if meta.get("kind") != "msg":
+        kind = meta.get("kind")
+        if kind == "netmsg":
+            msg = meta["msg"]
+            self.counter += 1
+            dlv = {"type": "dlv", "id": "%s:%d" % (self.name, self.counter), "hops": 0, "to": msg["src"],
+                   "bynet": msg["tonet"], "heard": heard, "ref": msg["id"]}
+            self.seen[dlv["id"]] = time.time()
+            self._deliver(dlv)
+            return
+        if kind != "msg":
             return
         msg = meta["msg"]
         self.counter += 1
@@ -483,6 +565,15 @@ class Bridge:
                         self.directory[call] = {"net": e.get("net"), "peer": peer, "dist": dist, "seen": now}
                 for c in obj.get("bridges", []):
                     self.remote_bridges[c.upper()] = now
+                mine = set(l.netcall for l in self.links if l.netcall)
+                for net, d in obj.get("nets", {}).items():
+                    net, dist = net.upper(), int(d) + 1
+                    if net in mine or dist > MAX_HOPS:
+                        continue
+                    cur = self.netdir.get(net)
+                    fresh = cur and now - cur["seen"] < DIR_EXPIRE_S
+                    if not fresh or cur["peer"] == peer or dist < cur["dist"]:
+                        self.netdir[net] = {"peer": peer, "dist": dist, "seen": now}
             self.update_remote_lists()
             return
         mid = obj.get("id")
@@ -505,7 +596,11 @@ class Bridge:
                     if c in entries or now - e["seen"] >= DIR_EXPIRE_S or e["peer"] == p:
                         continue  # split horizon: never back to the Pi it came from
                     entries[c] = {"net": e["net"], "dist": e["dist"]}
-                self._udp_send({"type": "dir", "entries": entries, "bridges": bridges}, p)
+                nets = {l.netcall: 0 for l in self.links if l.netcall}
+                for n, e in self.netdir.items():
+                    if n not in nets and now - e["seen"] < DIR_EXPIRE_S and e["peer"] != p:
+                        nets[n] = e["dist"]
+                self._udp_send({"type": "dir", "entries": entries, "bridges": bridges, "nets": nets}, p)
 
     def _timer(self):
         while self.running:
@@ -518,6 +613,8 @@ class Bridge:
                         del self.seen[k]
                     for k in [k for k, e in self.directory.items() if now - e["seen"] > DIR_EXPIRE_S * 2]:
                         del self.directory[k]
+                    for k in [k for k, e in self.netdir.items() if now - e["seen"] > DIR_EXPIRE_S * 2]:
+                        del self.netdir[k]
                     for k in [k for k, t in self.remote_bridges.items() if now - t > DIR_EXPIRE_S * 2]:
                         del self.remote_bridges[k]
                 self.update_remote_lists()
@@ -533,6 +630,8 @@ class Bridge:
         for c, e in sorted(self.directory.items()):
             lines.append("  remote %-8s net %-10s via %s:%d dist %d, %.0f s ago" % (
                 c, e["net"], e["peer"][0], e["peer"][1], e["dist"], time.time() - e["seen"]))
+        for n, e in sorted(self.netdir.items()):
+            lines.append("  net    %-10s via %s:%d dist %d" % (n, e["peer"][0], e["peer"][1], e["dist"]))
         return "\n".join(lines)
 
 
