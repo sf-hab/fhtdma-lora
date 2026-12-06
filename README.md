@@ -2,7 +2,7 @@
 
 Firmware for a frequency-hopped TDMA LoRa network: US 902-928 MHz under FCC Part 15.247,
 or the 33 cm and 70 cm amateur bands under Part 97. Time comes from GPS (PPS) or, on a
-bench, from one board acting as time master. Current version: **0.24.0**.
+bench, from one board acting as time master. Current version: **0.25.0**.
 
 | Board | Radio | PlatformIO env |
 |-------|-------|----------------|
@@ -19,18 +19,19 @@ slots, bench time, CW/RTTY station ID and voice (voice quality still poor, waiti
 audio hardware). The other boards' builds are compile-checked only.
 Design doc: https://claude.ai/artifact/E8x5DL42hH3cXBXfDEWVhU
 
-**In this file:** Quick start · How it works · Build and flash · Code layout
+**In this file:** Quick start · Wiring at a glance · How it works · Build and flash · Code layout
 
 **More in [docs/](docs/):**
 
 | Page | What's there |
 |------|--------------|
-| [Wiring](docs/wiring.md) | Heltec V3 pin map, GPS, audio boards |
+| [Wiring](docs/wiring.md) | Every board: GPS and PPS, Heltec V3 audio and PTT (with the V2 pin-card labels), E22 module, slot pulse |
 | [Using the net](docs/using-the-net.md) | Voice, position reports, texts, busy channels and blocks, adaptive power, spreading factor and bandwidth, power save |
 | [Other boards](docs/boards.md) | LilyGO T-Beam, Seeed XIAO ESP32-S3, Ebyte E22-400M22S |
 | [Amateur bands (Part 97)](docs/part97.md) | 33 cm and 70 cm, station ID, orthogonal nets, capacity |
 | [Terminal commands](docs/commands.md) | Every command, grouped |
 | [Bench test and GPS time](docs/bench-test.md) | Testing without GPS, how GPS time works |
+| [Pi bridge](pi/README.md) | Raspberry Pi at a high site joining nets: `@CALL` and `@ALL` across nets, Pi-to-Pi over Ethernet |
 | [Version history](docs/history.md) | What changed in each version |
 
 ## Quick start
@@ -63,6 +64,37 @@ set time bench
 set power 2
 903.0-903.6      # a bare frequency or range is sent as "set block ..."
 ```
+
+## Wiring at a glance
+
+GPIO numbers, 3.3 V logic only, GND common to everything. Details, built-in pins and
+pins to avoid for each board: [docs/wiring.md](docs/wiring.md).
+
+| Board | GPS TX → ESP32 | ESP32 → GPS RX | GPS PPS | Also wire |
+|---|---|---|---|---|
+| Heltec V3 / V3.2 | GPIO1 | (none) | GPIO7 | mic, amp, PTT: see below |
+| Heltec V2 | GPIO23 | GPIO17 | GPIO39 | |
+| LilyGO T3 LoRa32 V2.1 | GPIO34 | GPIO4 | GPIO39 | |
+| LilyGO T-Beam (all) | built in | built in | built in | nothing |
+| XIAO ESP32-S3 + Wio-SX1262 | GPIO44 (D7) | GPIO43 (D6) | GPIO1 (D0) | |
+| E22-400M22S + DevKitC | GPIO16 | GPIO17 | GPIO4 | E22: SCK 18, MISO 19, MOSI 23, NSS 5, NRST 27, BUSY 26, DIO1 33, RXEN 14, TXEN 13, 3.3 V |
+
+GPS power: 3V3 and GND. "ESP32 → GPS RX" is optional (GPS power save only). Change the
+GPS pins with `set gps <rx> [tx] [pps]` and `reboot`.
+
+Heltec V3 audio (one I2S bus) and PTT. In brackets: the label at that spot on a printed
+Heltec V2 pin card.
+
+| Heltec V3 | Wire to |
+|---|---|
+| GPIO4 ("14") | INMP441 SCK and MAX98357A BCLK |
+| GPIO5 ("12") | INMP441 WS and MAX98357A LRC |
+| GPIO2 ("26") | INMP441 SD (INMP441 L/R to GND, VDD to 3V3) |
+| GPIO6 ("13") | MAX98357A DIN (VIN 5V or 3V3; speaker on + and - only) |
+| GPIO20 ("17") | PTT button to GND |
+| GPIO1 ("33", the first one) / GPIO7 ("21") | GPS TX / GPS PPS |
+
+A node at a Raspberry Pi bridge needs only its USB cable ([pi/README.md](pi/README.md)).
 
 ## How it works
 
@@ -159,6 +191,7 @@ On Windows the boards need the CP210x USB driver.
 
 ```
 docs/              user documentation (wiring, using the net, boards, Part 97, commands, ...)
+pi/                Raspberry Pi bridge: fhbridge.py, its test, systemd unit, README
 include/config.h   pins, radio parameters, channel plan
 src/main.cpp       setup and main loop
 src/settings.*     config saved in flash (NVS), net tag
@@ -177,10 +210,12 @@ src/pmu.*          T-Beam power chip (AXP192/AXP2101): powers the radio and GPS
 src/pos.*          position reports: when to send, encode/decode, pos command, distances
 src/apc.*          adaptive TX power: path loss per node, power for the farthest one
 src/msg.*          text acknowledgements, retries, duplicate filter, @CALL addressing, long texts
+src/bridge.*       bridge mode: $FHB lines to a Pi over USB serial (bridgeframe.h: checksum)
 test/host/         host test for the hop sequence:
                    g++ -std=c++17 -I. -I../../src test_hopseq.cpp ../../src/hopseq.cpp -lcrypto
 test/host/test_msg.cpp  text ACK/retry logic (build line at the top of the file)
 test/host/test_apc.cpp  adaptive power logic
+test/host/test_bridgeframe.cpp  $FHB frame checksum and parsing (same vectors as pi/test_bridge.py)
 test/host/sim/     12-node simulation of the net manager (join, growth, duplicate
                    names, failover, two nets merging, long-text slot grants); see sim_main.cpp for the build
 ```

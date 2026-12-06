@@ -1,4 +1,5 @@
 #include "terminal.h"
+#include "bridge.h"
 #include "app.h"
 #include "audio.h"
 #include "voice.h"
@@ -27,6 +28,7 @@ uint32_t lastInputMs() { return s_lastInputMs; }
 static const char* prompt() { return s_mode == Mode::Text ? "text> " : "> "; }
 
 static void showPrompt() {
+  if (g_settings.bridge) return;  // bridge mode: no prompt, no echo
   Serial.print(prompt());
   Serial.write((const uint8_t*)s_line, s_len);
 }
@@ -37,7 +39,7 @@ void printAsync(const char* fmt, ...) {
   va_start(ap, fmt);
   vsnprintf(buf, sizeof(buf), fmt, ap);
   va_end(ap);
-  Serial.print("\r\x1b[K");  // clear the current input line
+  if (!g_settings.bridge) Serial.print("\r\x1b[K");  // clear the current input line
   Serial.print(buf);
   Serial.print("\r\n");
   showPrompt();
@@ -93,6 +95,7 @@ static void help() {
       "  set apcmargin <dB>   adaptive power: margin above sensitivity, 5-40 (default 15)\r\n"
       "  set powersave on|off balloon/tracker: radio sleeps in unneeded slots, CPU 80 MHz, OLED off,\r\n"
       "                       GPS power save mode (not in time mode gps)\r\n"
+      "  set bridge on|off    USB serial talks to a Pi bridge program ($FHB lines, no echo or prompt)\r\n"
       "  set lightsleep on|off with powersave: ESP32 light sleep in those slots (not in time mode gps;\r\n"
       "                       waits 2 min after boot or typing; USB terminal may drop, reboot to reach it)\r\n"
       "  set bw 125|62.5      LoRa bandwidth; 62.5 needs sf 5 (every node the same)\r\n"
@@ -423,6 +426,15 @@ static void cmdSet(char* key, char* val, bool extra) {
     if (g_settings.powerSave)
       Serial.printf("Power save on: radio listens only when needed, display off%s\r\n",
                     g_settings.voiceOn ? " (CPU stays at 240 MHz while voice is on: set voice off for 80 MHz)" : ", CPU 80 MHz");
+  } else if (!strcasecmp(key, "bridge")) {
+    if (!strcasecmp(val, "on")) g_settings.bridge = true;
+    else if (!strcasecmp(val, "off")) g_settings.bridge = false;
+    else {
+      Serial.print("usage: set bridge on|off\r\n");
+      return;
+    }
+    Serial.print(g_settings.bridge ? "Bridge mode on: $FHB lines for the Pi, no echo or prompt (set bridge off to leave)\r\n"
+                                   : "Bridge mode off\r\n");
   } else if (!strcasecmp(key, "lightsleep")) {
     if (!strcasecmp(val, "on")) g_settings.lightSleep = true;
     else if (!strcasecmp(val, "off")) g_settings.lightSleep = false;
@@ -881,6 +893,11 @@ static void handleLine() {
     memmove(s_line, s_line + lead, s_len - lead + 1);
     s_len -= lead;
   }
+  if (!strncmp(s_line, "$FHB,", 5)) {  // a frame from the Pi bridge program
+    bridge::onLine(s_line);
+    s_len = 0;
+    return;
+  }
   Serial.print("\r\n");
   if (s_mode == Mode::Text) {
     if (isExitWord(s_line)) {
@@ -940,7 +957,7 @@ void loop() {
       showPrompt();
     } else if (c >= 32 && c <= 126 && s_len < sizeof(s_line) - 1) {
       s_line[s_len++] = c;
-      Serial.write(c);
+      if (!g_settings.bridge) Serial.write(c);
     }
   }
 }

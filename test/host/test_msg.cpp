@@ -184,6 +184,23 @@ int main() {
   CHECK(msg::takeAck(buf, sizeof buf) == 0, "directed to other: no ACK");
   CHECK(!rxText(9, 502, "x", 0x99), "bad flags ignored");
 
+  printf("10. bridge hooks: proxy ACK for remote calls, done report for tagged texts\n");
+  msg::takeAck(buf, sizeof buf);
+  msg::setProxyHook([](const char* c) { return !strcasecmp(c, "KD2ABC"); });
+  CHECK(rxText(9, 600, "@kd2abc hi", 0), "remote: shown");
+  CHECK(msg::takeAck(buf, sizeof buf) == 3, "remote call: we ACK for it");
+  CHECK(rxText(9, 601, "@N0XYZ hi", 0) && msg::takeAck(buf, sizeof buf) == 0, "other call: no ACK");
+  msg::setProxyHook(nullptr);
+  static uint32_t s_tag;
+  static int s_heard;
+  static char s_list[64];
+  msg::setDoneHook([](uint32_t t, int h, const char* l) { s_tag = t; s_heard = h; strlcpy(s_list, l, sizeof s_list); });
+  g_sent.clear();
+  CHECK(msg::send("@K6ATV from the Pi", why, 77), "tagged send");
+  uint16_t s10 = airLast();
+  run(300); ack(12, 3, s10); run(10);
+  CHECK(s_tag == 77 && s_heard == 1 && !strcmp(s_list, "K6ATV"), "done hook: tag %u heard %d list %s", s_tag, s_heard, s_list);
+
   printf(fails ? "%d FAILED\n" : "all msg tests passed\n", fails);
   return fails ? 1 : 0;
 }

@@ -46,6 +46,7 @@ static void defaults() {
   g_settings.sf = LORA_SF;
   g_settings.powerSave = false;
   g_settings.lightSleep = false;
+  g_settings.bridge = false;
   g_settings.base70kHz = (uint32_t)(CH70_BASE_MHZ * 1000.0f + 0.5f);
   g_settings.narrowBw = false;
   g_settings.hopBusyPct = 20;
@@ -143,6 +144,7 @@ void settingsLoad() {
   g_settings.sf = prefs.getUChar("sf", g_settings.sf);
   g_settings.powerSave = prefs.getBool("psave", g_settings.powerSave);
   g_settings.lightSleep = prefs.getBool("lslp", g_settings.lightSleep);
+  g_settings.bridge = prefs.getBool("brg", g_settings.bridge);
   g_settings.base70kHz = prefs.getULong("b70", g_settings.base70kHz);
   if (g_settings.base70kHz < 420000 || g_settings.base70kHz > 448200) g_settings.base70kHz = (uint32_t)(CH70_BASE_MHZ * 1000.0f + 0.5f);
   g_settings.narrowBw = prefs.getBool("nbw", false) && g_settings.sf == 5;
@@ -220,6 +222,7 @@ void settingsSave() {
   prefs.putUChar("sf", g_settings.sf);
   prefs.putBool("psave", g_settings.powerSave);
   prefs.putBool("lslp", g_settings.lightSleep);
+  prefs.putBool("brg", g_settings.bridge);
   prefs.putULong("b70", g_settings.base70kHz);
   prefs.putBool("nbw", g_settings.narrowBw);
   prefs.putUChar("hopbusy", g_settings.hopBusyPct);

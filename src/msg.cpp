@@ -29,8 +29,14 @@ struct Pending {
   char to[9];          // directed: the call sign after '@'
   uint8_t frags;       // fragments (1 = a plain single-packet text)
   char text[MSG_TEXT_MAX + 1];
+  uint32_t tag;        // bridge SEND id (0 = typed here)
 };
 static Pending s_pend[MAX_PENDING];
+
+static void (*s_doneHook)(uint32_t, int, const char*) = nullptr;
+static bool (*s_proxyHook)(const char*) = nullptr;
+void setDoneHook(void (*fn)(uint32_t, int, const char*)) { s_doneHook = fn; }
+void setProxyHook(bool (*fn)(const char*)) { s_proxyHook = fn; }
 
 static uint8_t fragCount(size_t len) { return len <= PKT_TEXT_MAX ? 1 : (uint8_t)((len + PKT_TEXT_MAX - 1) / PKT_TEXT_MAX); }
 
@@ -79,7 +85,7 @@ static bool parseTo(const char* text, char* to, size_t toMax) {
   return i > 1;
 }
 
-bool send(const char* text, const char*& why) {
+bool send(const char* text, const char*& why, uint32_t tag) {
   why = "";
   int slot = -1;
   for (int i = 0; i < MAX_PENDING; i++)
@@ -97,6 +103,7 @@ bool send(const char* text, const char*& why) {
   m.frags = fragCount(strlen(m.text));
   m.directed = parseTo(m.text, m.to, sizeof(m.to));
   m.seq = app::nextSeq();
+  m.tag = tag;
   if (!queueText(m)) {
     why = "send queue full, try again";
     return false;
@@ -148,6 +155,18 @@ static void finish(Pending& m) {
   char shortText[16];
   strlcpy(shortText, m.text, sizeof(shortText));
   terminal::printAsync("%s \"%s%s\"", line, shortText, strlen(m.text) >= sizeof(shortText) ? "..." : "");
+  if (m.tag && s_doneHook) {
+    char list[120];
+    int k = 0;
+    list[0] = 0;
+    if (m.directed) {
+      if (m.heardCount) strlcpy(list, m.to, sizeof(list));
+    } else {
+      for (int a = 0; a < 256 && k < (int)sizeof(list) - 12; a++)
+        if (m.heard[a >> 3] & (1 << (a & 7))) k += snprintf(list + k, sizeof(list) - k, "%s%s", k ? "," : "", net::nodeLabel((uint8_t)a));
+    }
+    s_doneHook(m.tag, m.heardCount, list);
+  }
   m.used = false;
 }
 
@@ -299,7 +318,7 @@ bool onText(uint8_t src, uint16_t seq, uint8_t flags, const uint8_t* p, size_t p
   clean(out);
   char to[9];
   bool directed = parseTo(out, to, sizeof(to));
-  bool ack = !directed || callIsMe(to);
+  bool ack = !directed || callIsMe(to) || (s_proxyHook && s_proxyHook(to));
   if (ack) queueAck(src, seq);
   if (seenBefore(src, seq, now)) return false;  // a resend of a text already shown
   markSeen(src, seq, now, ack);

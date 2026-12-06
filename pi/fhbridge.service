@@ -1,0 +1,17 @@
+# systemd unit for the FH-TDMA LoRa bridge. Install:
+#   sudo cp fhbridge.service /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now fhbridge
+# Edit ExecStart for your node port(s), bridge name and peers first.
+[Unit]
+Description=FH-TDMA LoRa bridge
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=pi
+ExecStart=/usr/bin/python3 /home/pi/fhtdma-lora/pi/fhbridge.py --node /dev/serial/by-id/CHANGE-ME --name HILL1 --listen 0.0.0.0:4790 --peer 192.168.1.20:4790
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

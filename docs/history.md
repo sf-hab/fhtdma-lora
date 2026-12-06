@@ -2,6 +2,18 @@
 
 [Back to the README](../README.md)
 
+**0.25.0:** Pi bridge, high node steps 1 to 3 ([pi/README.md](../pi/README.md)).
+- `set bridge on`: the node talks checksummed `$FHB` lines to a Pi over USB serial (texts
+  and positions heard, its net's directory; sends texts for the Pi and reports their
+  acknowledgements). It acknowledges `@CALL` texts for calls the Pi says are on other nets.
+- `pi/fhbridge.py`: bridge program for a Raspberry Pi. Logs, keeps the call-sign directory,
+  routes `@CALL` and `@ALL` between nets on one Pi and between Pis over UDP (peers listed
+  by hand, message IDs and hop counts against duplicates and loops), delivery reports.
+  `pi/test_bridge.py` tests it with simulated nodes.
+- Docs: wiring for every board in docs/wiring.md and a summary in the README, with the
+  Heltec V2 pin-card labels for the V3 pins.
+Untested on hardware.
+
 **0.24.0:** from a design review (Gemini).
 - Voice: at PTT the codec steps down from `set codec` to the first rate that keeps up with
   this net's share of slots (small N, beacon and bench sync slots), with a warning. The

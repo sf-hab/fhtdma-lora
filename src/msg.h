@@ -31,7 +31,14 @@ static const int MAX_FRAGS = 5;    // MSG_TEXT_MAX / PKT_TEXT_MAX, rounded up
 
 // Main task. Queues the text (cut to MSG_TEXT_MAX) and tracks it.
 // Returns false if the radio queue is full or MAX_PENDING texts are waiting.
-bool send(const char* text, const char*& why);
+// tag != 0: report the outcome to the done hook (bridge) instead of only the terminal.
+bool send(const char* text, const char*& why, uint32_t tag = 0);
+
+// Bridge hooks. Done: a tagged text finished (heard = acknowledgements; heardList =
+// comma-separated calls, or the addressee of a directed text). Proxy: also
+// acknowledge "@CALL" texts for which it returns true (calls behind a bridge).
+void setDoneHook(void (*fn)(uint32_t tag, int heard, const char* heardList));
+void setProxyHook(bool (*fn)(const char* call));
 
 // Main task (radio::loop delivers packets there).
 // A received TEXT packet (flags from its header). Returns true when a complete

@@ -1,4 +1,5 @@
 #include "pos.h"
+#include "bridge.h"
 #include "config.h"
 #include "gps.h"
 #include "net.h"
@@ -231,6 +232,7 @@ void onPacket(uint8_t src, const uint8_t* p, size_t plen, float rssi, float snr)
   h.snr = snr;
   h.valid = true;
   net::noteCall(src, p + 29);
+  bridge::onPos(h.r.call, h.r.latE7 / 1e7, h.r.lonE7 / 1e7, h.r.altCm / 100.0, rssi, snr);
   if (!g_settings.posEcho) return;
   const Report& r = h.r;
   double dist = -1, brg = 0;

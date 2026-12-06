@@ -66,6 +66,8 @@ void printStatus(Print& out);
 void printHopSet(Print& out);  // adaptive hop set: skipped channels
 void blockChanged();            // `set block` changed: rebuild the hop set soon
 void printWho(Print& out);
+// Every call sign known on the net (directory, or calls heard in static mode), us included.
+void forEachName(void (*fn)(const char* name, void* ctx), void* ctx);
 void restart();           // drop out and listen again (after settings change)
 void nameChanged();       // apply a new display name with as little disruption as possible
 

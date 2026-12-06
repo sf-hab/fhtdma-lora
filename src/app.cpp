@@ -9,6 +9,7 @@
 #include "timebase.h"
 #include "net.h"
 #include "gps.h"
+#include "bridge.h"
 #include "pos.h"
 #include "msg.h"
 #include "apc.h"
@@ -97,8 +98,10 @@ static void onRx(const uint8_t* data, size_t len, const radio::RxInfo& info) {
       uint8_t cnt = h.flags & 0x0F, idx = h.flags >> 4;
       if (cnt > 1) net::noteMoreToSend(h.src, cnt - 1 - idx);
       char text[MSG_TEXT_MAX + 1];
-      if (msg::onText(h.src, h.seq, h.flags, p, plen, text, sizeof(text)))
+      if (msg::onText(h.src, h.seq, h.flags, p, plen, text, sizeof(text))) {
         terminal::printAsync("[%s] %s", net::nodeLabel(h.src), text);
+        bridge::onText(net::nodeLabel(h.src), h.seq, info.rssi, text);
+      }
       break;
     }
     case PKT_TEST: {
@@ -434,6 +437,7 @@ void printStatus(Print& out) {
                bandIsHam(g_settings.band) ? "" : ", receive only on 915");
   }
   msg::printStatus(out);
+  bridge::printStatus(out);
   if (g_settings.powerSave) {
     const radio::Counters& c = radio::counters();
     out.printf("Power save: on, radio asleep in %.0f%% of slots, CPU %lu MHz, display off\r\n",

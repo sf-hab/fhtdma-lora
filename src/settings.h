@@ -57,6 +57,7 @@ struct Settings {
   bool apc;                 // adaptive TX power (never above powerDbm)
   uint8_t apcMarginDb;      // adaptive power: dB above sensitivity at the farthest node
   bool powerSave;         // balloon / tracker: radio listens only when needed, CPU 80 MHz, display off
+  bool bridge;            // USB serial talks $FHB frames to a Pi bridge program, no echo/prompt
   bool lightSleep;        // power save: ESP32 light sleep in slots where the radio is off (not in time mode gps)
   uint32_t base70kHz;       // 70cm: frequency of the first of the 10 channels, kHz (default 433100)
   bool narrowBw;            // 62.5 kHz bandwidth instead of 125 (needs sf 5, every node the same)

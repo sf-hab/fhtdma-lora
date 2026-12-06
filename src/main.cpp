@@ -13,6 +13,7 @@
 #include "pmu.h"
 #include "pos.h"
 #include "msg.h"
+#include "bridge.h"
 #include "apc.h"
 #include "radio.h"
 #include "settings.h"
@@ -62,6 +63,7 @@ void setup() {
   }
   step("app");
   app::begin();
+  bridge::begin();
   step("display");
   display::begin();
   if (!safe) {
@@ -82,6 +84,7 @@ void loop() {
   app::loop();
   pos::loop();
   msg::loop();
+  bridge::loop();
   apc::loop();
   terminal::loop();
   display::loop();

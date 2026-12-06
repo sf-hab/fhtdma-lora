@@ -1233,6 +1233,15 @@ void printStatus(Print& out) {
   }
 }
 
+void forEachName(void (*fn)(const char* name, void* ctx), void* ctx) {
+  fn(g_settings.name, ctx);
+  for (auto& e : s_dir)
+    if (e.permId && e.active && e.permId != s_permId && e.name[0]) fn(e.name, ctx);
+  if (s_role == Role::Static)
+    for (int a = 0; a < 256; a++)
+      if (s_heardCall[a][0] && a != myAddr() && strcasecmp(s_heardCall[a], g_settings.name)) fn(s_heardCall[a], ctx);
+}
+
 void printWho(Print& out) {
   out.print("name      addr  slot  role      heard(s ago)  ID        distance\r\n");
   int shown = 0;
