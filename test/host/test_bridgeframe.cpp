@@ -1,6 +1,6 @@
 // Bridge frame helpers ($FHB lines between node and Pi). Build and run:
 //   g++ -std=gnu++17 -I ../../src test_bridgeframe.cpp -o bft && ./bft
-// The same vectors are checked by pi/test_bridge.py, so both sides agree.
+// The same vector is checked by tests/test_bridge.py in the fhtdma-pi repo, so both sides agree.
 #include "bridgeframe.h"
 #include <cassert>
 #include <cstdio>

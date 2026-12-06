@@ -103,7 +103,7 @@ still sees it, but only KD2ABC acknowledges it:
 [not acknowledged by KD2ABC after 3 tries] "@KD2ABC meet at..."
 ```
 
-**Other nets (with a [Pi bridge](../pi/README.md)):** `@CALL` also reaches a node on another
+**Other nets (with a [Pi bridge](https://github.com/dcmk1mr2/fhtdma-pi)):** `@CALL` also reaches a node on another
 net joined by a bridge, `@ALL text` goes to every net, and `#NETB text` (or `#NETB,NETC text`)
 goes to the nets with those net calls. `@` is always a call sign, `#` always a net call.
 

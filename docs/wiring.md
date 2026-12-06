@@ -207,7 +207,7 @@ drives RXEN/TXEN itself, so DIO2 stays open.
 
 A node at a Pi needs only its USB cable to the Pi (power and serial in one). Use a
 short, good cable; for a remote site, a powered hub if the Pi also feeds other loads.
-Set it up as in [pi/README.md](../pi/README.md).
+Set it up as in [fhtdma-pi](https://github.com/dcmk1mr2/fhtdma-pi).
 
 ## Slot timing pulse
 

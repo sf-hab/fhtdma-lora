@@ -2,6 +2,9 @@
 
 [Back to the README](../README.md)
 
+**Pi bridge moved** to its own repository, https://github.com/dcmk1mr2/fhtdma-pi (with an
+installer and Pi 4/5 notes); `pi/README.md` points there.
+
 **Pi bridge 1.1** (no firmware change): `#NETB text` or `#NETB,NETC text` sends a text to
 the named nets through the Pi bridges, with a "heard by" report per net. `@` stays for call
 signs, `#` is for net calls.

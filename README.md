@@ -31,7 +31,7 @@ Design doc: https://claude.ai/artifact/E8x5DL42hH3cXBXfDEWVhU
 | [Amateur bands (Part 97)](docs/part97.md) | 33 cm and 70 cm, station ID, orthogonal nets, capacity |
 | [Terminal commands](docs/commands.md) | Every command, grouped |
 | [Bench test and GPS time](docs/bench-test.md) | Testing without GPS, how GPS time works |
-| [Pi bridge](pi/README.md) | Raspberry Pi at a high site joining nets: `@CALL` and `@ALL` across nets, Pi-to-Pi over Ethernet |
+| [Pi bridge](https://github.com/dcmk1mr2/fhtdma-pi) (separate repo) | Raspberry Pi at a high site joining nets: `@CALL` and `@ALL` across nets, Pi-to-Pi over Ethernet |
 | [Version history](docs/history.md) | What changed in each version |
 
 ## Quick start
@@ -94,7 +94,7 @@ Heltec V2 pin card.
 | GPIO20 ("17") | PTT button to GND |
 | GPIO1 ("33", the first one) / GPIO7 ("21") | GPS TX / GPS PPS |
 
-A node at a Raspberry Pi bridge needs only its USB cable ([pi/README.md](pi/README.md)).
+A node at a Raspberry Pi bridge needs only its USB cable ([fhtdma-pi](https://github.com/dcmk1mr2/fhtdma-pi)).
 
 ## How it works
 
@@ -191,7 +191,7 @@ On Windows the boards need the CP210x USB driver.
 
 ```
 docs/              user documentation (wiring, using the net, boards, Part 97, commands, ...)
-pi/                Raspberry Pi bridge: fhbridge.py, its test, systemd unit, README
+pi/README.md       pointer: the Pi bridge software is in github.com/dcmk1mr2/fhtdma-pi
 include/config.h   pins, radio parameters, channel plan
 src/main.cpp       setup and main loop
 src/settings.*     config saved in flash (NVS), net tag
@@ -215,7 +215,7 @@ test/host/         host test for the hop sequence:
                    g++ -std=c++17 -I. -I../../src test_hopseq.cpp ../../src/hopseq.cpp -lcrypto
 test/host/test_msg.cpp  text ACK/retry logic (build line at the top of the file)
 test/host/test_apc.cpp  adaptive power logic
-test/host/test_bridgeframe.cpp  $FHB frame checksum and parsing (same vectors as pi/test_bridge.py)
+test/host/test_bridgeframe.cpp  $FHB frame checksum and parsing (same vector as fhtdma-pi tests/test_bridge.py)
 test/host/sim/     12-node simulation of the net manager (join, growth, duplicate
                    names, failover, two nets merging, long-text slot grants); see sim_main.cpp for the build
 ```
