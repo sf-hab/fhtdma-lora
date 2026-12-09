@@ -67,7 +67,8 @@ struct Counters {
   uint32_t rfIds;        // CW/RTTY station IDs sent
   uint32_t lbtHeld;      // packets held for a later slot: channel busy (listen before talk)
   uint32_t slots, slotsAsleep;  // hopping slots, and of those with the radio in standby (power save)
-  uint32_t lightSleepMs;  // time the ESP32 spent in light sleep (set lightsleep)
+  uint32_t lightSleepMs;
+  uint32_t monitorSlots;  // fixed frequency: free slots spent listening to other channels  // time the ESP32 spent in light sleep (set lightsleep)
 };
 
 // Idle-time survey of each hop channel (slots where our net was quiet).

@@ -2,7 +2,7 @@
 
 [Back to the README](../README.md)
 
-Voice, position reports, texts, busy channels and blocks, adaptive power, spreading factor and power save.
+Voice, position reports, texts, busy channels and blocks, fixed-frequency nets, adaptive power, spreading factor and power save.
 
 ## Voice (Heltec V3)
 
@@ -17,24 +17,23 @@ released. If a talker vanishes mid-transmission, listeners free the floor after 
 | Codec2 | Frame          | Per slot (140 ms)         | Notes |
 |--------|----------------|---------------------------|-------|
 | 3200   | 8 bytes, 20 ms | up to 8 frames, 64 bytes  | best quality; 160 ms of audio per slot, so it can skip about 1 slot in 8 |
-| 2400   | 6 bytes, 20 ms | up to 10 frames, 60 bytes | default |
+| 2400   | 6 bytes, 20 ms | up to 10 frames, 60 bytes | default; good quality with good audio hardware set up right |
 | 1600   | 8 bytes, 40 ms | up to 8 frames, 64 bytes  | |
 | 1200   | 6 bytes, 40 ms | up to 10 frames, 60 bytes | lower quality |
 
-**Rate step-down (0.24).** A packet at 3200 carries only 160 ms of audio, so 3200 keeps up
+**Rate step-down.** A packet at 3200 carries only 160 ms of audio, so 3200 keeps up
 only while the talker gets at least 7 slots in 8. In a small managed net (N = 4 gives the
-beacon every 4th slot) or with bench sync slots it can't. At PTT the node now works out its
+beacon every 4th slot) or with bench sync slots it can't. At PTT the node works out its
 share of slots and, if `set codec` can't keep up, talks at the next lower rate that can and
 prints `! Codec2 3200 can't keep up with N=4 (72% of slots): using 2400 for now`. The setting
 itself is kept, so 3200 comes back once N grows. Listeners follow the rate in the header.
 
-**ACK window during long PTT holds (0.24).** While one node holds the floor, nobody else
-can send, so texts, acknowledgements and position reports wait. Now the talker leaves one
+**ACK window during long PTT holds.** While one node holds the floor, nobody else
+would be able to send texts, acknowledgements or position reports. So the talker leaves one
 slot in 32 (about every 4.5 s, the slot with `slot % 32 == 16`) to its normal owner, who
 can send whatever it has queued there. It only does this when its codec still keeps up
 without that slot; otherwise PTT prints `[TX voice, Codec2 3200, no ACK window]`.
-Listeners work out the same thing from the talker's codec and N, so no packet format
-change is needed. Text retries are also held back while voice is on the air, so a text
+Listeners work out the same thing from the talker's codec and N. Text retries are also held back while voice is on the air, so a text
 sent during a long talk isn't given up before the window comes round.
 
 Codec mode and frame count ride in the packet header's flags byte, so listeners
@@ -44,6 +43,29 @@ slots while voice is active. Voice needs hop on and time sync (bench or gps).
 
 Commands: `set voice on|off`, `set codec 3200|2400|1600|1200`, and `status` shows voice
 counters (packets, lost, encode/decode time). `audio gain` sets playback volume.
+
+### Getting good voice
+
+Codec2 at 2400 bit/s, the default, gives good voice with the 140 ms slots as they are, as
+long as the audio hardware is good and the levels are right. Bad audio almost always comes
+from the mic end, most often from overload.
+
+1. **Set the mic level first.** `audio meter on` prints the mic level twice a second. Talk
+   at your normal distance and voice, and adjust `audio micgain <dB>` (-10 to 30, default 12)
+   until speech peaks sit around -12 dBFS. Peaks at or near 0 dBFS mean the mic is clipping.
+2. **Watch for overload.** Codec2 models a clean voice; clipped or distorted input comes out
+   garbled, much worse than a quiet signal does. Some mics overload easily (hot MEMS mics,
+   mics with built-in gain or AGC). If the peaks hit 0 dBFS even at low gain, lower
+   `audio micgain` further (it goes down to -10 dB), keep the mic a few centimetres from your
+   mouth, speak across it rather than straight into it, or use a less sensitive mic.
+3. **Listen through the codec before going on air.** `audio loop codec`, then hold PTT:
+   your voice goes mic, Codec2, speaker without the radio, at the `set codec` rate. If it
+   sounds good here, it will sound the same over the net.
+4. **Set the speaker level** with `audio gain <dB>` (-40 to 30, default -12). Too much gain
+   distorts in the amplifier, which sounds like a codec problem but isn't.
+
+`set codec 3200` is a little better when the net has the slots for it (see the step-down
+above). 1600 and 1200 are for poor links only.
 
 Codec2 comes from https://github.com/meshtastic/ESP32_Codec2 (pinned in platformio.ini,
 heltec_v3 env only). It downloads on the first build.
@@ -61,11 +83,11 @@ Every node with a GPS fix (or a fixed position from `set pos`) sends a position 
 A report holds latitude, longitude, altitude, GPS time, speed, course, climb rate,
 satellites, HDOP, a battery field (0 for now), the ESP32-S3 chip temperature and the call
 sign (37 bytes, fits a 48-byte text-size packet). It counts as the keepalive in managed
-mode and as LoRa station ID. Nodes on 0.13 and older ignore it.
+mode and as LoRa station ID.
 
 ```
 pos                       my position, then every report heard: distance, bearing, age, RSSI
-who                       now has a distance column (managed mode)
+who                       includes a distance column (managed mode)
 set posint <s>            report interval (0 = off)
 set posecho line|csv|off  print received reports as a line (default), a $POS CSV line, or not
 set pos <lat> <lon> [alt] fixed position for a node without GPS (decimal degrees, metres)
@@ -124,10 +146,7 @@ frame. In static mode each fragment waits for your own slot (one per frame). The
 puts the fragments back together, shows the whole text once, and acknowledges it once;
 if a fragment is lost the sender resends the whole text.
 
-Nodes on 0.14 and older don't send acknowledgements and show a resent text twice, so for
-acknowledgements every node in the net should run 0.15 or later. Mixed nets still pass text.
-For long texts every node should run 0.16: a 0.15 node shows only the first 42 characters,
-0.14 and older show each fragment as its own line. Short texts are unchanged.
+Every node of a net should run the same firmware version.
 
 ## Busy channels: survey and listen before talk
 
@@ -153,7 +172,7 @@ for its next slot (`scan` and `stats` count these). The manager's beacon, bench 
 voice and station ID are sent regardless, so the net's timing doesn't depend on a quiet band.
 `set lbt off` disables it, `set survey off` stops the measuring.
 
-### Adaptive hop set (0.19, managed nets)
+### Adaptive hop set (managed nets)
 
 The manager looks at its survey every minute and skips channels that were busy in at least
 `set hopbusy` percent of quiet slots (default 20%, at least 30 slots measured). The skipped
@@ -174,7 +193,7 @@ How it stays inside Part 15.247:
 - A slot with no safe substitute stays silent. So does every skipped slot in the first two
   epochs (about 36 s) after a change. That is about 0.02% of slots in steady state.
 
-### Blocking known transmitters (0.23)
+### Blocking known transmitters
 
 To keep the net off the frequency of a known transmitter (a repeater, a pager, a link),
 block it by hand:
@@ -250,9 +269,8 @@ set block clear
 
 The other two stay in the hop set and get listen before talk: a node holds its packet when
 the channel is busy. If that isn't enough, coordinate with NARCC (the Northern California
-frequency coordinator) before regular use, or move the whole plan with `CH70_BASE_MHZ` in
-`include/config.h` (all nodes must match). A plan with narrower or fewer channels would need
-a firmware change. Band plans differ by region, so check your own coordinator's plan; the
+frequency coordinator) before regular use, move the whole plan with `set base70` (all nodes
+must match), or run the net on one frequency with `set freq` (next section). Band plans differ by region, so check your own coordinator's plan; the
 listing above is what that PDF showed in December 2026 and may change.
 - **Orthogonal mode:** a blocked frequency is converted to this net's hop-code channel, and
   its slots stay silent instead of moving to another channel, so a net never lands on
@@ -260,9 +278,56 @@ listing above is what that PDF showed in December 2026 and may change.
   same blocks on every net of the group: each net then avoids the transmitter.
 
 Since allowed channels keep their slots, a node that hasn't heard the set yet still meets
-the net in most slots and picks the set up from the next beacon. **Every node in a net
-should run 0.19 once a hop set is active.** Older nodes still hop over all 127 channels and
-miss the slots that moved (up to a quarter of them).
+the net in most slots and picks the set up from the next beacon.
+
+## Fixed-frequency nets (ham bands)
+
+On 70cm there are only 10 channels, too few for hopping to buy much. `set freq <MHz>` runs
+the net's TDMA on one channel instead: every slot on the same frequency, same slots, same
+manager, beacons, texts, positions and voice. It works on 33cm and 70cm (Part 97); on 915 the
+net always hops (Part 15.247). `set freq hop` goes back to hopping.
+
+```
+set freq 433.7     fixed TDMA, home channel 433.7 MHz (on the 0.2 MHz channel grid)
+set netmove on|off let the manager move the net to a quieter channel [on]
+```
+
+**Every node of the net needs the same `set freq`.** A fixed node and a hopping node don't
+hear each other. `set group` (orthogonal nets) doesn't apply to a fixed net: keep nets apart
+by giving them different home channels.
+
+**Home channel.** The frequency you set is the net's home. A node starting up, or one that
+has lost the net, listens there. While the net is on another channel, the manager still
+sends a beacon on the home channel about every 6 seconds (in its own slot), and 1 bench sync
+slot in 4 goes out there, so newcomers and lost nodes find the net and follow it.
+
+**Monitoring.** In managed nets, a node uses slots that nobody owns to listen on the other
+channels in turn (the manager in 1 such slot in 4, since it has more to do). The same
+survey as `scan` (busy above `set lbt`, or another LoRa net heard) builds up for every
+channel, not only the one in use. Members send their manager a short report of the busiest
+channels once a minute. `status` shows the channel in use, the busy share of each channel,
+the moves so far and how many slots went to monitoring:
+
+```
+Fixed:     TDMA on 433.500 MHz (home 433.700), net moves on, 1 move
+           busy %: 433.100=0 433.300=2 433.500=[0] 433.700=61 ...
+Monitor:   1873 slots on other channels
+```
+
+**Net moves.** Once a minute the manager checks the channel in use. If it (or a member's
+report of it) is busy in at least `set hopbusy` percent of slots (default 20), or you blocked
+it with `set block`, the manager picks the quietest unblocked channel that is busy at most
+half that much and has been measured enough. It announces the move in its beacons with the
+slot it happens in, about 4 frames ahead, and the whole net switches in that slot; `status`
+and the terminal show `* Manager moves the net to ...` and `* Net now on ...`. After a move
+the manager waits 10 minutes before moving again, unless you block the channel by hand.
+`set netmove off` keeps the net on the home channel (or wherever it is) for good.
+
+**Fallbacks.** A deputy taking over keeps the net on its current channel. A node that missed
+a move loses the net, goes back to the home channel, and finds the net again through a home
+beacon. If such a node has started a net of its own on the home channel in the meantime, it
+gives way as soon as it hears the moved net's manager. Static mode (`set netmode static`)
+has no manager, so it stays on the home channel without monitoring or moves.
 
 ## Adaptive TX power
 
@@ -278,10 +343,8 @@ minutes are forgotten; with nobody to measure it uses `set power`. On the amateu
 is also the "minimum power necessary" of 97.313. `status` shows the power in use and which
 node sets it. CW/RTTY station ID always goes at `set power`.
 
-Nodes older than 0.18 don't report their power, so they are left out of the estimate. In a
-net that still has older nodes far away, use `set apc off` (or reflash them).
 
-### Faster spreading factor for close nets (0.20)
+### Faster spreading factor for close nets
 
 `set sf 6` or `set sf 5` makes every packet shorter on air. The 140 ms slot plan stays the
 same, so the gain is less airtime, less dwell and less battery, not more throughput:
@@ -304,7 +367,7 @@ Speed:     margin at full power to the farthest node: SF7 +18 dB (now) SF6 +15 d
 
 Aim for at least 15 dB before switching. Adaptive power uses the sensitivity of the SF in use.
 
-**62.5 kHz bandwidth at SF5 (0.24).** `set bw 62.5` (after `set sf 5`) halves the
+**62.5 kHz bandwidth at SF5.** `set bw 62.5` (after `set sf 5`) halves the
 bandwidth: about 3 dB more sensitivity (about -120 dBm, close to SF6) and a narrower
 signal, at twice the airtime of SF5/125 (text about 62 ms, voice about 84 ms, still well
 inside the 140 ms slot). It is accepted only at SF5: at SF6 a voice packet would take
@@ -312,7 +375,7 @@ about 143 ms and no longer fit the slot. `set sf 6` or `7` puts the bandwidth ba
 As with SF, every node of the net must use the same bandwidth. SX1262 boards only.
 `set bw 125` returns to the default.
 
-## Power save for balloon and tracker nodes (0.21, 0.24)
+## Power save for balloon and tracker nodes
 
 `set powersave on` is for a node that mostly sends position reports and rarely talks:
 
@@ -327,13 +390,13 @@ As with SF, every node of the net must use the same bandwidth. SX1262 boards onl
   run. The CPU change only applies with `set voice off`, since Codec2 needs the speed.
 - **Display:** the OLED is switched off.
 
-- **GPS (0.24):** the u-blox receiver is put into its own power save mode (UBX-CFG-RXM,
+- **GPS:** the u-blox receiver is put into its own power save mode (UBX-CFG-RXM,
   lpMode 1), which cycles its tracking engine and draws a fraction of the current. This
   needs the ESP32 TX pin wired to the GPS RX (`set gps <rx> <tx>`; the T-Beam has it), and
   is skipped in `set time gps`, where the clock depends on a steady PPS. The setting isn't
   stored in the GPS, so the node sends it again every 10 minutes and turns it back off when
   power save is switched off. `status` shows whether it is on.
-- **Light sleep (0.24, opt in):** `set lightsleep on` lets the whole ESP32 sleep in the slots
+- **Light sleep (opt in):** `set lightsleep on` lets the whole ESP32 sleep in the slots
   where the radio is in standby, waking 4 ms before the next slot. The clock keeps running
   from the chip's RTC oscillator during sleep, so bench time may need its slewing to absorb
   a little drift. Rules:

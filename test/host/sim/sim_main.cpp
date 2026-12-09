@@ -12,6 +12,9 @@
 #include <set>
 #include <map>
 
+#include "../../../src/radio.h"
+namespace radio { extern ChanStat s_noStats[127]; }
+
 int64_t g_simTimeUs = 0;
 bool g_simVerbose = true;
 uint32_t millis() { return (uint32_t)(g_simTimeUs / 1000); }
@@ -59,9 +62,11 @@ static void runUntil(double sec) {
     for (int i = 0; i < NN; i++) if (alive[i]) apis[i]->loop();
     uint8_t buf[NN][PKT_MAX_LEN];
     size_t len[NN];
+    int ch[NN];
     std::vector<int> tx;
     for (int i = 0; i < NN; i++) {
       if (!alive[i]) continue;
+      ch[i] = apis[i]->chan(s);
       int use = apis[i]->plan(s, buf[i], len[i]);
       if (use == 4 && !fragsLeft[i]) { borrowedWrong++; use = 0; }  // granted but nothing to send
       if ((use == 1 || use == 4) && fragsLeft[i]) {  // next text fragment (own or granted slot)
@@ -89,7 +94,7 @@ static void runUntil(double sec) {
       for (int t : tx) if (t == r) txing = true;
       if (txing) continue;
       int heard = -1, count = 0;
-      for (int t : tx) if (t != r && group[t] == group[r]) { heard = t; count++; }
+      for (int t : tx) if (t != r && group[t] == group[r] && ch[t] == ch[r]) { heard = t; count++; }
       if (count > 1) { collisions++; continue; }
       if (count == 1 && lossPct && rand() % 100 < lossPct) continue;
       if (count == 1) {
@@ -318,6 +323,56 @@ int main() {
     runUntil(now() + 30);
     checkNet("after long texts", nodes, mgr);
   }
+
+  printf("== 12. Fixed frequency: the manager moves a busy net, latecomer and deputy follow\n");
+  {
+    std::vector<int> nodes = {0, 1, 2, 3, 4};
+    freshNet(nodes, 8, 600);
+    for (int i : nodes) apis[i]->fixed(3);  // home 433.7 MHz
+    for (int c = 0; c < 10; c++) radio::s_noStats[c] = radio::ChanStat{100, c == 7 ? 15u : 0u, 0, -110, -100};
+    alive[0] = true; runUntil(now() + 30);
+    for (int i = 1; i < 4; i++) alive[i] = true;  // node 4 stays off for now
+    runUntil(now() + 60);
+    int mgr = checkNet("fixed 4 nodes", {0, 1, 2, 3}, -1);
+    for (int i : {0, 1, 2, 3}) CHECK(apis[i]->curCh() == 3, "%s on channel %u before the move", names[i], apis[i]->curCh());
+    // 433.7 gets busy: the manager should move everyone to the quietest channel (not 7, 15% busy).
+    radio::s_noStats[3].busy = 60;
+    runUntil(now() + 90);
+    uint8_t to = apis[mgr]->curCh();
+    printf("  net moved to channel %u\n", to);
+    CHECK(to != 3 && to != 7, "manager on channel %u after 433.7 got busy", to);
+    for (int i : {0, 1, 2, 3}) CHECK(apis[i]->curCh() == to, "%s on channel %u, net on %u", names[i], apis[i]->curCh(), to);
+    checkNet("after the move", {0, 1, 2, 3}, mgr);
+    // A node that starts now only knows the home channel: it must find the net through the home beacon.
+    alive[4] = true;
+    runUntil(now() + 60);
+    checkNet("latecomer joined", nodes, mgr);
+    CHECK(apis[4]->curCh() == to, "latecomer on channel %u, net on %u", apis[4]->curCh(), to);
+    // The manager dies: a deputy takes over on the new channel, no second net on the home channel.
+    alive[mgr] = false;
+    std::vector<int> rest;
+    for (int i : nodes) if (i != mgr) rest.push_back(i);
+    runUntil(now() + 60);
+    int m2 = checkNet("deputy took over", rest, -1);
+    CHECK(m2 >= 0 && apis[m2]->curCh() == to, "new manager on channel %u", m2 >= 0 ? apis[m2]->curCh() : 255);
+    // A member that missed the move (deaf the whole time) gets lost, goes home and comes back.
+    int deaf = rest[0] == m2 ? rest[1] : rest[0];
+    group[deaf] = 999;
+    radio::s_noStats[to].busy = 60;  // force a second move (after the 10 min hold)
+    runUntil(now() + 700);
+    uint8_t to2 = apis[m2]->curCh();
+    printf("  second move to channel %u\n", to2);
+    CHECK(to2 != to, "no second move");
+    group[deaf] = 600;
+    runUntil(now() + 90);
+    // The lost member may have started its own net and moved it too (it sees the same
+    // busy home channel). Then the two nets merge like any other two nets (lower ID
+    // wins), so only ask for one net, everyone on the same channel.
+    int m3 = checkNet("lost member back", rest, -1);
+    uint8_t to3 = m3 >= 0 ? apis[m3]->curCh() : 255;
+    for (int i : rest) CHECK(apis[i]->curCh() == to3, "%s on channel %u, net on %u", names[i], apis[i]->curCh(), to3);
+    for (int c = 0; c < 10; c++) radio::s_noStats[c] = radio::ChanStat{};
+  }
   printf("granted slots with nothing to send: %u\n", borrowedWrong);
 
   printf("collisions (two senders in one slot): %u\n", collisions);
@@ -340,8 +395,9 @@ bool setSkip(const uint8_t*, int64_t, int64_t, bool) { return true; }
 int skipCount(const uint8_t m[16]) { int n = 0; for (int c = 0; c < 127; c++) n += (m[c >> 3] >> (c & 7)) & 1; return n; }
 }
 namespace radio {
-static ChanStat s_noStats[127];
+ChanStat s_noStats[127];  // scenario 12 fills it in: one survey shared by every node
 const ChanStat* channelStats() { return s_noStats; }
 void resetChannelStat(uint8_t) {}
+float channelMHz(uint8_t c) { return 433.1f + 0.2f * (c % 10); }
 }
 bool orthMode() { return false; }

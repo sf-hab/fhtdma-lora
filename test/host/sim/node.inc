@@ -48,5 +48,16 @@ static void apiRename(const char* n) { strlcpy(g_settings.name, n, sizeof(g_sett
 
 static size_t apiOwnBeacon(int64_t s, uint8_t* buf) { return net::managerOwnSlotBeacon(s, buf, PKT_MAX_LEN); }
 static void apiMore(uint8_t a, int left) { net::noteMoreToSend(a, left); }
+static int apiChan(int64_t s) { return fixedFreqMode() ? net::slotChannel(s, false) : 0; }
+static void apiFixed(uint8_t home) {
+  g_settings.band = Band::Ham70;
+  g_settings.fixedFreq = true;
+  g_settings.netMove = true;
+  g_settings.hopBusyPct = 20;
+  g_settings.channel = home;
+  net::restart();
+}
+static uint8_t apiCurCh() { return net::fixedChannel(); }
 
-NodeApi CAT(api_, NODE) = {apiInit, net::loop, apiPlan, apiRx, apiRole, apiAddr, apiPos, apiN, apiId, apiRename, apiOwnBeacon, apiMore};
+NodeApi CAT(api_, NODE) = {apiInit, net::loop, apiPlan, apiRx, apiRole, apiAddr, apiPos, apiN, apiId, apiRename, apiOwnBeacon, apiMore,
+                           apiChan, apiFixed, apiCurCh};

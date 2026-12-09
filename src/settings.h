@@ -65,6 +65,8 @@ struct Settings {
   uint8_t blockMask[16];    // channels blocked by hand (known transmitters), bit c of byte c/8
   bool hopAdapt;            // manager skips busy channels in the hop set
   uint8_t hopBusyPct;       // a channel busy this % of quiet slots gets skipped
+  bool fixedFreq;           // ham bands: TDMA on one channel (`set freq`), no hopping
+  bool netMove;             // fixed frequency: the manager may move the net to a quieter channel
 };
 
 extern Settings g_settings;
@@ -87,6 +89,13 @@ const char* pinUse(int pin);
 const char* bandName(Band b);
 bool parseBand(const char* s, Band& out);
 inline bool bandIsHam(Band b) { return b == Band::Ham33 || b == Band::Ham70; }
+// Fixed-frequency TDMA (`set freq <MHz>`): every slot on the net's one channel.
+// Ham bands only (Part 15.247 needs hopping on 915).
+inline bool fixedFreqMode() { return g_settings.fixedFreq && bandIsHam(g_settings.band); }
+// Channels a fixed-frequency net can use: 10 on 70cm, 127 on 33cm.
+inline int fixedChannelCount() { return g_settings.band == Band::Ham70 ? 10 : 127; }
+// The home channel (`set freq`): where newcomers and lost nodes look for the net.
+inline uint8_t fixedHome() { return (uint8_t)(g_settings.band == Band::Ham70 ? g_settings.channel % 10 : g_settings.channel); }
 // Part 97 needs the operator's call sign: the default N-XXXX name doesn't count.
 // Station ID on the amateur bands. LoRa: the call sign in an ALIVE packet.
 // Cw / Fsk / Both: also a CW (20 wpm) and/or RTTY (45 baud, 170 Hz shift, ITA2)

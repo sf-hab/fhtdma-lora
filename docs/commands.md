@@ -48,6 +48,7 @@ set hop on|off       TDMA + hopping, needs bench or gps time [on]
 set sf 7|6|5         spreading factor; 6/5 SX1262 boards only, shorter range [7]
 set bw 125|62.5      bandwidth kHz; 62.5 only at sf 5 (about 3 dB more range) [125]
 set base70 <MHz>     70cm: first of the 10 channels, 420.0-448.2 [433.1]
+set freq <MHz>|hop   ham bands: TDMA on one channel (the home channel), no hopping [hop]
 set group <CALL>|off orthogonal nets: shared group call seeds the hops [off]
 set netnum <0-9>     orthogonal nets: this net's number in the group [0]
 
@@ -56,6 +57,7 @@ set block <MHz>[-<MHz>]    leave a known transmitter's channels out of the hop s
 set unblock <MHz>[-<MHz>]  put them back; set block clear removes all
 set hopadapt on|off  skip channels the survey finds busy [on]
 set hopbusy <pct>    busy in this % of quiet slots counts as busy, 5-90 [20]
+set netmove on|off   fixed frequency: manager moves the net off a busy channel [on]
 set lbt <dBm>|off    listen before talk: hold a packet if the channel is above this [-90]
 set survey on|off    measure idle channels for scan [on]
 set ch <0-126>       fixed channel (hop off, ham bands) and bench acquisition channel [63]

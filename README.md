@@ -2,7 +2,7 @@
 
 Firmware for a frequency-hopped TDMA LoRa network: US 902-928 MHz under FCC Part 15.247,
 or the 33 cm and 70 cm amateur bands under Part 97. Time comes from GPS (PPS) or, on a
-bench, from one board acting as time master. Current version: **0.25.0**.
+bench, from one board acting as time master. Current version: **0.26.0**.
 
 | Board | Radio | PlatformIO env |
 |-------|-------|----------------|
@@ -15,8 +15,8 @@ bench, from one board acting as time master. Current version: **0.25.0**.
 
 All boards use the same packet format and settings, so they can share a net (on the same
 band). Hardware testing so far is on Heltec V3.2 boards (up to 6 nodes): static and managed
-slots, bench time, CW/RTTY station ID and voice (voice quality still poor, waiting on better
-audio hardware). The other boards' builds are compile-checked only.
+slots, bench time, CW/RTTY station ID and voice (Codec2 2400 bit/s is good with good audio hardware and the
+levels set right; see Getting good voice in docs/using-the-net.md). The other boards' builds are compile-checked only.
 Design doc: https://claude.ai/artifact/E8x5DL42hH3cXBXfDEWVhU
 
 **In this file:** Quick start · Wiring at a glance · How it works · Build and flash · Code layout
@@ -26,13 +26,12 @@ Design doc: https://claude.ai/artifact/E8x5DL42hH3cXBXfDEWVhU
 | Page | What's there |
 |------|--------------|
 | [Wiring](docs/wiring.md) | Every board: GPS and PPS, Heltec V3 audio and PTT (with the V2 pin-card labels), E22 module, slot pulse |
-| [Using the net](docs/using-the-net.md) | Voice, position reports, texts, busy channels and blocks, adaptive power, spreading factor and bandwidth, power save |
+| [Using the net](docs/using-the-net.md) | Voice, position reports, texts, busy channels and blocks, fixed-frequency nets, adaptive power, spreading factor and bandwidth, power save |
 | [Other boards](docs/boards.md) | LilyGO T-Beam, Seeed XIAO ESP32-S3, Ebyte E22-400M22S |
 | [Amateur bands (Part 97)](docs/part97.md) | 33 cm and 70 cm, station ID, orthogonal nets, capacity |
 | [Terminal commands](docs/commands.md) | Every command, grouped |
 | [Bench test and GPS time](docs/bench-test.md) | Testing without GPS, how GPS time works |
 | [Pi bridge](https://github.com/dcmk1mr2/fhtdma-pi) (separate repo) | Raspberry Pi at a high site joining nets: `@CALL` and `@ALL` across nets, Pi-to-Pi over Ethernet |
-| [Version history](docs/history.md) | What changed in each version |
 
 ## Quick start
 

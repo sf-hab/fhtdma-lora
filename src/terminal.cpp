@@ -95,6 +95,8 @@ static void help() {
       "  set apcmargin <dB>   adaptive power: margin above sensitivity, 5-40 (default 15)\r\n"
       "  set powersave on|off balloon/tracker: radio sleeps in unneeded slots, CPU 80 MHz, OLED off,\r\n"
       "                       GPS power save mode (not in time mode gps)\r\n"
+      "  set freq <MHz>|hop   ham bands: TDMA on one channel (the home channel), no hopping; hop = back\r\n"
+      "  set netmove on|off   fixed frequency: manager may move the net to a quieter channel (default on)\r\n"
       "  set bridge on|off    USB serial talks to a Pi bridge program ($FHB lines, no echo or prompt)\r\n"
       "  set lightsleep on|off with powersave: ESP32 light sleep in those slots (not in time mode gps;\r\n"
       "                       waits 2 min after boot or typing; USB terminal may drop, reboot to reach it)\r\n"
@@ -166,6 +168,11 @@ static void showSettings() {
   Serial.printf("  posint    %u s%s, posecho %s\r\n", g_settings.posIntervalSec, g_settings.posIntervalSec ? "" : " (off)",
                 g_settings.posEcho == 0 ? "off" : g_settings.posEcho == 1 ? "line" : "csv");
   Serial.printf("  retries   %u (text resends without ACK)\r\n", g_settings.textRetries);
+  if (g_settings.fixedFreq)
+    Serial.printf("  freq      %.3f MHz fixed (home channel), netmove %s%s\r\n", radio::channelMHz(g_settings.channel),
+                  g_settings.netMove ? "on" : "off", bandIsHam(g_settings.band) ? "" : " (ignored on 915: hopping)");
+  else
+    Serial.print("  freq      hop\r\n");
   Serial.printf("  sf        %u, bw %.1f kHz, powersave %s, lightsleep %s\r\n", g_settings.sf, loraBwKHz(),
                 g_settings.powerSave ? "on" : "off", g_settings.lightSleep ? "on" : "off");
   Serial.printf("  base70    %.3f MHz (70cm channels %.1f-%.1f)\r\n", ch70BaseMHz(), ch70BaseMHz(),
@@ -333,6 +340,39 @@ static void cmdSet(char* key, char* val, bool extra) {
     else if (g_settings.nodeId >= v)
       Serial.printf("note: this node's id %u is not below N, it won't transmit\r\n", g_settings.nodeId);
     rejoin = isStatic;
+  } else if (!strcasecmp(key, "freq")) {
+    if (!strcasecmp(val, "hop")) {
+      g_settings.fixedFreq = false;
+      Serial.print("Hopping again (every node of the net must match)\r\n");
+    } else {
+      if (!bandIsHam(g_settings.band)) {
+        Serial.print("915 (Part 15.247) must hop: set band 33cm or 70cm first\r\n");
+        return;
+      }
+      float mhz = atof(val);
+      int cnt = fixedChannelCount();
+      float base = radio::channelMHz(0);
+      int ch = (int)lroundf((mhz - base) / CH_STEP_MHZ);
+      if (ch < 0 || ch >= cnt || fabsf(base + CH_STEP_MHZ * ch - mhz) > 0.05f) {
+        Serial.printf("frequency must be one of the channels %.3f-%.3f MHz in 0.2 MHz steps (or hop)\r\n", base,
+                      base + CH_STEP_MHZ * (cnt - 1));
+        return;
+      }
+      if (!radio::setChannel((uint8_t)ch)) return;
+      g_settings.channel = (uint8_t)ch;
+      g_settings.fixedFreq = true;
+      Serial.printf("Fixed-frequency TDMA on %.3f MHz (home channel). Every node of the net must use the same "
+                    "set freq. Net moves %s.\r\n",
+                    radio::channelMHz((uint8_t)ch), g_settings.netMove ? "on (set netmove off to stay put)" : "off");
+    }
+    rejoin = true;
+  } else if (!strcasecmp(key, "netmove")) {
+    if (!strcasecmp(val, "on")) g_settings.netMove = true;
+    else if (!strcasecmp(val, "off")) g_settings.netMove = false;
+    else {
+      Serial.print("usage: set netmove on|off\r\n");
+      return;
+    }
   } else if (!strcasecmp(key, "hop")) {
     if (!strcasecmp(val, "on")) g_settings.hop = true;
     else if (!strcasecmp(val, "off")) g_settings.hop = false;

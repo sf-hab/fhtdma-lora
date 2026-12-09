@@ -59,7 +59,7 @@ on, sync word 0x12).
 Part 97 doesn't say how separate nets coordinate their hopping, so both are allowed on
 33cm and 70cm: independent nets (each net's hop sequence seeded from its own net call, the
 firmware default) and orthogonal nets (nets sharing one seed, offset 12 channels apart so
-they never share a channel). Orthogonal mode is set with `set group` and `set netnum` (0.22, below). The spread spectrum rules (47 CFR 97.305 for which bands
+they never share a channel). Orthogonal mode is set with `set group` and `set netnum` (below). The spread spectrum rules (47 CFR 97.305 for which bands
 allow SS, 97.311 for the conditions) are what apply. As we read them:
 
 - **Public documentation:** the technical characteristics, including how the hop sequence
@@ -77,17 +77,19 @@ Band cautions:
 
 - **70cm:** the 10 channels at 433.1-434.9 MHz sit near satellite and weak-signal segments
   in some band plans. Check your local band plan or frequency coordinator, and move the plan
-  if needed with `set base70 <MHz>` (0.24): the frequency of the first of the 10 channels,
+  if needed with `set base70 <MHz>`: the frequency of the first of the 10 channels,
   420.0-448.2 MHz, so that all 10 (1.8 MHz in all) stay inside 420-450. Every node of the
   net must use the same base, like the net call. The default station ID frequency moves with
-  it (0.6 MHz above the base, 433.7 MHz by default) unless `set idfreq` is set. Before 0.24
-  this needed a rebuild with `CH70_BASE_MHZ` in `include/config.h`, which is still the default.
+  it (0.6 MHz above the base, 433.7 MHz by default) unless `set idfreq` is set. With only
+  10 channels, a net on one frequency may suit 70cm better: `set freq <MHz>` runs TDMA on
+  one channel, and the manager moves the net to a quieter one when it gets busy (see
+  Fixed-frequency nets in [using-the-net.md](using-the-net.md)).
 - **33cm:** amateurs are secondary to federal radiolocation and to ISM devices in 902-928
   MHz, and Part 15 users (including other nets of this firmware on `band 915`) share it.
 
 Check the current rule text at ecfr.gov (47 CFR Part 97) before relying on this summary.
 
-## Orthogonal nets: `set group` and `set netnum` (0.22)
+## Orthogonal nets: `set group` and `set netnum`
 
 Up to 10 nets in one area can hop from one shared group call and never land on the same
 channel: net k uses the group's channel plus 12 x k (nets at least 12 channels apart).

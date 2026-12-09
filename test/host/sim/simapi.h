@@ -16,4 +16,7 @@ struct NodeApi {
   void (*rename)(const char* n);
   size_t (*ownBeacon)(int64_t s, uint8_t* buf);
   void (*more)(uint8_t addr, int left);
+  int (*chan)(int64_t s);         // channel the node is tuned to in slot s (0 unless fixed frequency)
+  void (*fixed)(uint8_t home);    // switch to fixed-frequency 70cm on this home channel
+  uint8_t (*curCh)();             // channel its net is on
 };

@@ -116,6 +116,7 @@ static void tune(uint8_t ch) {
 // holds the packet for its next slot if the level is above `set lbt`.
 
 static ChanStat s_chan[127];
+static uint8_t s_monNext = 0;      // fixed frequency: next channel to monitor
 static float s_svMax = -200.0f;
 static uint8_t s_svN = 0;          // samples taken this slot
 static bool s_svExclude = false;   // we sent, or heard our own net
@@ -160,6 +161,11 @@ static void surveyCommit() {
     if (s_svForeign) c.foreign++;
     c.avgDbm += (s_svMax - c.avgDbm) / (c.slots < 16 ? c.slots : 16);
     if (s_svMax > c.peakDbm) c.peakDbm = s_svMax;
+    if (fixedFreqMode() && c.slots >= 400) {  // fixed frequency: about the last 200-400 samples count
+      c.slots /= 2;
+      c.busy /= 2;
+      c.foreign /= 2;
+    }
   }
   s_svN = 0;
   s_svMax = -200.0f;
@@ -432,10 +438,14 @@ static void runSlotted() {
     // every SYNC_PERIOD-th slot, plus the one slot per 127-slot epoch whose hop
     // channel is the fixed channel, where unsynced nodes are listening. A managed
     // net's beacon (position 0) keeps that one.
-    uint8_t hopCh = hopseq::channel(slot, orthMode() ? g_settings.netNum : 0);
+    // Fixed frequency (set freq): no hop code; the net's channel, with the home
+    // channel for some beacons and sync slots (net::slotChannel).
+    bool fixed = fixedFreqMode();
+    uint8_t hopCh = fixed ? 0 : hopseq::channel(slot, orthMode() ? g_settings.netNum : 0);
     bool bench = g_settings.timeMode == TimeMode::Bench || g_settings.timeMode == TimeMode::BenchMaster;
     bool benchSync = bench && (slot % SYNC_PERIOD == 0 ||
-                               (hopCh == g_settings.channel && net::position(slot) != 0));
+                               (!fixed && hopCh == g_settings.channel && net::position(slot) != 0));
+    if (fixed) hopCh = net::slotChannel(slot, benchSync);
     tune(hopCh);
     startRx();
     s_svCh = hopCh;
@@ -446,7 +456,7 @@ static void runSlotted() {
     pendingFromQueue = false;
     pendingOwn = false;
     pendingBeacon = false;
-    if (!hopseq::txAllowed(slot)) {
+    if (!fixed && !hopseq::txAllowed(slot)) {
       // Adaptive hop set: a skipped channel's slot with no safe substitute
       // (dwell limit) stays silent; just listen.
     } else if (benchSync) {
@@ -538,6 +548,23 @@ static void runSlotted() {
         s_state = State::Idle;
         s_counters.slotsAsleep++;
         s_asleepSlot = slot;
+      }
+    }
+    // Fixed frequency: in a free position, listen to another channel instead
+    // and survey it, so the manager knows where the net could move.
+    if (fixed && !havePending && !benchSync && s_state == State::Rx && !voice::floorBusy() &&
+        !voice::transmitting() && net::monitorSlot(slot)) {
+      int cnt = fixedChannelCount();
+      uint8_t cur = net::fixedChannel();
+      for (int i = 0; i < cnt; i++) {
+        s_monNext = (uint8_t)((s_monNext + 1) % cnt);
+        if (s_monNext != cur) break;
+      }
+      if (s_monNext != cur) {
+        tune(s_monNext);
+        startRx();
+        s_svCh = s_monNext;
+        s_counters.monitorSlots++;
       }
     }
   }

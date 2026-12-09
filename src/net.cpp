@@ -51,7 +51,15 @@ enum : int {
   B_HSFROM = 43,  // 4  slot (low 32 bits) from which it is in effect (next epoch boundary)
   B_HSMASK = 47,  // 16 skipped channels, bit c of byte c/8
   B_LEN3 = 63,
+  // Fixed-frequency nets (0.26+) send these instead of the hop set:
+  B_FXMAGIC = 42, // 1  FX_MAGIC
+  B_FXCUR = 43,   // 1  channel the net is on
+  B_FXNEXT = 44,  // 1  channel it moves to (0xFF = no move pending)
+  B_FXAT = 45,    // 4  slot (low 32 bits) from which the net is on the new channel
+  B_LEN4 = 49,
 };
+static const uint8_t FX_MAGIC = 0xFC;
+static const uint8_t FX_NONE = 0xFF;
 
 // ---------------------------------------------------------------------------
 // Shared schedule (read by the radio task, written by the main loop)
@@ -147,6 +155,38 @@ static uint32_t s_hsLastEvalMs = 0;
 static const uint32_t HS_EVAL_MS = 60000;            // look at the survey every minute
 static const uint32_t HS_REPROBE_MS = 30UL * 60 * 1000;  // skipped channels get a new chance after 30 min
 static const uint32_t HS_MIN_SLOTS = 30;            // survey slots needed before judging a channel
+
+// Fixed-frequency net (fixedFreqMode): the channel the net is on, and a move
+// the manager announced. Read by the radio task under s_mux.
+struct FixedState {
+  uint8_t cur;
+  uint8_t next;  // FX_NONE = no move pending
+  int64_t at;    // first slot on next
+};
+static FixedState s_fx = {0, FX_NONE, 0};
+static uint32_t s_fxLastMoveMs = 0;   // manager: last move (hold-down)
+static uint32_t s_fxLastEvalMs = 0;
+static uint32_t s_fxReportMs = 0;     // member: last channel report sent
+static uint32_t s_fxMoves = 0;
+struct ChanReport {
+  uint8_t pct;    // worst busy % any member reported
+  uint32_t ms;    // when (0 = none)
+};
+static ChanReport s_fxRpt[127];       // manager: from members' PKT_CHRPT
+static const uint32_t FX_EVAL_MS = 60000;               // look for a quieter channel every minute
+static const uint32_t FX_HOLD_MS = 10UL * 60 * 1000;    // at least 10 min between moves
+static const uint32_t FX_REPORT_MS = 60000;             // members report every minute
+static const uint32_t FX_REPORT_KEEP_MS = 5UL * 60 * 1000;
+static const uint32_t FX_MIN_SLOTS = 30;                // samples before judging a channel
+
+// Back to the home channel (start, or a node that lost the net).
+static void fxReset() {
+  portENTER_CRITICAL(&s_mux);
+  s_fx.cur = fixedHome();
+  s_fx.next = FX_NONE;
+  s_fx.at = 0;
+  portEXIT_CRITICAL(&s_mux);
+}
 
 static int64_t nowSlot();
 static void hopSetClear() {
@@ -273,6 +313,7 @@ static void startListening() {
   s_lastFrame = -1;
   s_listenUntilMs = millis() + (uint32_t)g_settings.listenSec * 1000;
   s_claimAtMs = 0;
+  fxReset();
   setRole(Role::Listen);
 }
 
@@ -529,7 +570,15 @@ static void managerBuildBeacon() {
 
   uint8_t pkt[PKT_MAX_LEN];
   size_t plen = B_LEN2;
-  if (s_hsVer) {  // hop set: the whole mask in every beacon, so joiners pick it up
+  if (fixedFreqMode()) {
+    portENTER_CRITICAL(&s_mux);
+    pl[B_FXMAGIC] = FX_MAGIC;
+    pl[B_FXCUR] = s_fx.cur;
+    pl[B_FXNEXT] = s_fx.next;
+    put32(pl + B_FXAT, (uint32_t)s_fx.at);
+    portEXIT_CRITICAL(&s_mux);
+    plen = B_LEN4;
+  } else if (s_hsVer) {  // hop set: the whole mask in every beacon, so joiners pick it up
     pl[B_HSVER] = s_hsVer;
     put32(pl + B_HSFROM, (uint32_t)s_hsFrom);
     memcpy(pl + B_HSMASK, s_hsMask, 16);
@@ -660,6 +709,84 @@ static void managerUpdateHopSet() {
                        hopseq::skipCount(want), hopseq::skipCount(want) == 1 ? "" : "s", (long long)from);
 }
 
+// ---------------------------------------------------------------------------
+// Fixed frequency: monitoring and net moves
+
+static bool fxBlocked(int c) {
+  if (g_settings.band != Band::Ham70) return mbit(g_settings.blockMask, c);
+  for (int k = c; k < 127; k += 10)
+    if (mbit(g_settings.blockMask, k)) return true;
+  return false;
+}
+
+// Busy % of channel c: the worse of this node's own survey and members' reports.
+// -1 = not enough samples yet.
+static int fxBusyPct(int c) {
+  const radio::ChanStat* cs = radio::channelStats();
+  int pct = -1;
+  if (cs[c].slots >= FX_MIN_SLOTS) pct = (int)(100u * cs[c].busy / cs[c].slots);
+  const ChanReport& r = s_fxRpt[c];
+  if (r.ms && millis() - r.ms < FX_REPORT_KEEP_MS && r.pct > pct) pct = r.pct;
+  return pct;
+}
+
+static void managerFixedMove() {
+  uint32_t now = millis();
+  if (s_fxLastEvalMs && now - s_fxLastEvalMs < FX_EVAL_MS) return;
+  s_fxLastEvalMs = now ? now : 1;
+  if (!g_settings.netMove) return;
+  portENTER_CRITICAL(&s_mux);
+  uint8_t cur = s_fx.cur;
+  bool pending = s_fx.next != FX_NONE;
+  portEXIT_CRITICAL(&s_mux);
+  if (pending) return;
+  bool blocked = fxBlocked(cur);
+  int curPct = fxBusyPct(cur);
+  bool bad = blocked || (curPct >= 0 && curPct >= g_settings.hopBusyPct);
+  if (!bad) return;
+  if (!blocked && s_fxLastMoveMs && now - s_fxLastMoveMs < FX_HOLD_MS) return;
+  int best = -1, bestPct = 101;
+  int limit = g_settings.hopBusyPct / 2;
+  for (int c = 0; c < fixedChannelCount(); c++) {
+    if (c == cur || fxBlocked(c)) continue;
+    int pct = fxBusyPct(c);
+    if (pct < 0 || pct > limit) continue;
+    if (pct < bestPct || (pct == bestPct && c == fixedHome())) { best = c; bestPct = pct; }
+  }
+  if (best < 0 && blocked) {  // current channel blocked by hand: take any unblocked one
+    for (int c = 0; c < fixedChannelCount() && best < 0; c++)
+      if (c != cur && !fxBlocked(c)) best = c;
+  }
+  if (best < 0) return;
+  int64_t at = nowSlot() + 4 * (int64_t)s_sch.n + 8;  // 4 frames of notice in the beacon
+  portENTER_CRITICAL(&s_mux);
+  s_fx.next = (uint8_t)best;
+  s_fx.at = at;
+  portEXIT_CRITICAL(&s_mux);
+  s_fxLastMoveMs = now ? now : 1;
+  terminal::printAsync("* %.3f MHz is %s: moving the net to %.3f MHz (busy %d%%) at slot %lld", radio::channelMHz(cur),
+                       blocked ? "blocked" : "busy", radio::channelMHz((uint8_t)best), bestPct < 0 ? 0 : bestPct,
+                       (long long)at);
+}
+
+// Every node, main loop: a pending move takes effect at its slot.
+static void fxCommit() {
+  int64_t s = nowSlot();
+  portENTER_CRITICAL(&s_mux);
+  bool done = s_fx.next != FX_NONE && s >= s_fx.at;
+  uint8_t to = s_fx.next;
+  if (done) {
+    s_fx.cur = s_fx.next;
+    s_fx.next = FX_NONE;
+  }
+  portEXIT_CRITICAL(&s_mux);
+  if (done) {
+    s_fxMoves++;
+    radio::resetChannelStat(to);  // judge the new channel afresh
+    terminal::printAsync("* Net now on %.3f MHz", radio::channelMHz(to));
+  }
+}
+
 static void managerOnFrame() {
   // Apply a pending N change once it has taken effect.
   int64_t s = nowSlot();
@@ -682,7 +809,8 @@ static void managerOnFrame() {
   portEXIT_CRITICAL(&s_mux);
   if (freeCount == 0) managerGrow();
   managerPickDeputies();
-  managerUpdateHopSet();
+  if (fixedFreqMode()) managerFixedMove();
+  else managerUpdateHopSet();
   managerBuildBeacon();
   // Two managers whose beacons land in the same slot can never hear each other
   // (half duplex). Listen instead of beaconing in about 1 frame in 8, never two
@@ -764,6 +892,21 @@ static void onBeacon(uint8_t src, const uint8_t* p, size_t plen, int64_t slot) {
 
   if (s_role == Role::Manager) {
     if (mgrId == s_permId) return;
+    // Fixed frequency: a manager whose beacon says the net has moved off the home
+    // channel runs the real net. A manager still on the home channel (a node that
+    // missed a move and started over) yields to it whatever the IDs, and the moved
+    // manager ignores the home one: otherwise the net could split in two.
+    if (fixedFreqMode() && plen >= B_LEN4 && p[B_FXMAGIC] == FX_MAGIC) {
+      uint8_t home = fixedHome();
+      bool theyMoved = p[B_FXCUR] != home;
+      bool weMoved = s_fx.cur != home && s_fx.cur != FX_NONE;
+      if (theyMoved && !weMoved) {
+        terminal::printAsync("* Heard manager %08lX on a moved net, joining it", (unsigned long)mgrId);
+        startListening();
+        return;
+      }
+      if (weMoved && !theyMoved) return;  // the home-channel manager will yield
+    }
     if (mgrId < s_permId) {
       if (mgrId == s_takeoverFrom) {
         // The manager we replaced was only out of earshot (fading, a lossy link):
@@ -830,8 +973,24 @@ static void onBeacon(uint8_t src, const uint8_t* p, size_t plen, int64_t slot) {
   s_mgrAddr = src;
   memcpy(s_deputies, p + B_DEP, 3);
   if (p[B_FLAGS] & FLAG_ID_PAUSE) s_idPauseUntilMs = (millis() + ID_PAUSE_MS) | 1;
-  // Hop set.
-  if (plen >= B_LEN3 && p[B_HSVER]) {
+  // Fixed frequency: the net's channel and any move announced.
+  if (fixedFreqMode()) {
+    if (plen >= B_LEN4 && p[B_FXMAGIC] == FX_MAGIC && p[B_FXCUR] < fixedChannelCount()) {
+      uint8_t nx = p[B_FXNEXT] < fixedChannelCount() ? p[B_FXNEXT] : FX_NONE;
+      int64_t at = fromLow32(get32(p + B_FXAT), ref);
+      portENTER_CRITICAL(&s_mux);
+      bool already = s_fx.next == FX_NONE && nx != FX_NONE && s_fx.cur == nx;  // switched already
+      bool news = nx != FX_NONE && s_fx.next != nx;
+      if (!already) {
+        s_fx.cur = p[B_FXCUR];
+        s_fx.next = nx;
+        s_fx.at = at;
+      }
+      portEXIT_CRITICAL(&s_mux);
+      if (news && !already)
+        terminal::printAsync("* Manager moves the net to %.3f MHz at slot %lld", radio::channelMHz(nx), (long long)at);
+    }
+  } else if (plen >= B_LEN3 && p[B_HSVER]) {
     if (p[B_HSVER] != s_hsVer) {
       int64_t from = fromLow32(get32(p + B_HSFROM), ref);
       if (hopseq::setSkip(p + B_HSMASK, from, nowSlot(), !orthMode())) {
@@ -958,6 +1117,11 @@ void restart() {
 
 void loop() {
   bool slotted = g_settings.hop && g_settings.timeMode != TimeMode::Local && timebase::synced();
+  bool fixed = fixedFreqMode();
+  // Fixed frequency: no hop set; outside a managed net the channel is the home one.
+  if (fixed && s_hsVer) hopSetClear();
+  if (fixed && (!slotted || g_settings.netMode == NetMode::Static) && (s_fx.cur != fixedHome() || s_fx.next != FX_NONE))
+    fxReset();
   if (!slotted) {
     if (s_role != Role::Off) {
       resetSchedule();
@@ -965,6 +1129,7 @@ void loop() {
     }
     return;
   }
+  if (fixed) fxCommit();
   if (g_settings.netMode == NetMode::Static) {
     if (s_role != Role::Static) {
       portENTER_CRITICAL(&s_mux);
@@ -977,7 +1142,7 @@ void loop() {
       portEXIT_CRITICAL(&s_mux);
       setRole(Role::Static);
     }
-    staticApplyBlocks();
+    if (!fixed) staticApplyBlocks();
     return;
   }
   if (s_role == Role::Static || s_role == Role::Off) {
@@ -1020,6 +1185,22 @@ void onPacket(uint8_t type, uint8_t src, const uint8_t* p, size_t plen, int64_t 
   (void)rssi;
   if (s_role == Role::Static || s_role == Role::Off) return;
   switch (type) {
+    case PKT_CHRPT:  // a member's channel survey (fixed frequency)
+      if (s_role == Role::Manager && fixedFreqMode()) {
+        uint32_t now = millis();
+        for (size_t k = 0; k + 2 <= plen; k += 2) {
+          uint8_t c = p[k], pct = p[k + 1] > 100 ? 100 : p[k + 1];
+          if (c >= fixedChannelCount()) continue;
+          ChanReport& r = s_fxRpt[c];
+          if (!r.ms || now - r.ms >= FX_REPORT_KEEP_MS) {  // new window: worst report in the next 5 min
+            r.pct = pct;
+            r.ms = now ? now : 1;
+          } else if (pct > r.pct) {
+            r.pct = pct;
+          }
+        }
+      }
+      break;
     case PKT_NET:
       onBeacon(src, p, plen, slot);
       break;
@@ -1151,6 +1332,101 @@ const char* roleName(Role r) {
 uint8_t myAddr() {
   if (g_settings.netMode == NetMode::Static || s_role == Role::Off) return g_settings.nodeId;
   return s_sch.myAddr;
+}
+
+// Fixed frequency, radio task: the channel for slot s. Newcomers and lost nodes
+// wait on the home channel, so the manager's beacon goes there about every 6 s
+// (every frame for N >= 42), and 1 bench sync slot in 4 goes there too.
+uint8_t slotChannel(int64_t s, bool syncSlot) {
+  uint8_t home = fixedHome();
+  portENTER_CRITICAL(&s_mux);
+  uint8_t ch = (s_fx.next != FX_NONE && s >= s_fx.at) ? s_fx.next : s_fx.cur;
+  bool active = s_sch.active && !s_sch.staticMode;
+  int p = positionLocked(s);
+  uint16_t n = s_sch.n ? s_sch.n : 1;
+  int64_t s0 = s_sch.s0;
+  portEXIT_CRITICAL(&s_mux);
+  if (!active) return home;
+  if (syncSlot && (s / SYNC_PERIOD) % 4 == 0) return home;
+  if (p == 0) {
+    int64_t frame = (s - s0) / n;
+    int h = 42 / n;
+    if (h < 1) h = 1;
+    if (frame % h == 0) return home;
+  }
+  return ch;
+}
+
+// Fixed frequency, radio task: may this node listen to another channel in slot
+// s? Only in free positions of a managed net (nobody of ours sends there), not
+// in a granted frame or a slot we scheduled. A manager does it in 1 of 4 such
+// slots so it still hears most JOIN requests.
+bool monitorSlot(int64_t s) {
+  if (!fixedFreqMode()) return false;
+  Role r = s_role;
+  if (r != Role::Member && r != Role::Manager) return false;
+  if (r == Role::Manager && s % 4) return false;
+  portENTER_CRITICAL(&s_mux);
+  bool ok = s_sch.active && !s_sch.staticMode && s_sch.schedSlot != s;
+  int p = positionLocked(s);
+  if (ok) ok = p > 0 && s_sch.owner[p] == OWNER_FREE;
+  if (ok && s_sch.grantAddr != ADDR_NONE && s_sch.n && s - p == s_sch.grantFrame) ok = false;
+  portEXIT_CRITICAL(&s_mux);
+  return ok;
+}
+
+uint8_t fixedChannel() {
+  portENTER_CRITICAL(&s_mux);
+  uint8_t c = s_fx.cur;
+  portEXIT_CRITICAL(&s_mux);
+  return c;
+}
+
+// Member, slot filler: its channel survey for the manager, once a minute.
+size_t takeChanReport(uint8_t* buf, size_t max) {
+  if (!fixedFreqMode() || s_role != Role::Member || !g_settings.netMove) return 0;
+  uint32_t now = millis();
+  if (s_fxReportMs && now - s_fxReportMs < FX_REPORT_MS) return 0;
+  const radio::ChanStat* cs = radio::channelStats();
+  static uint8_t start = 0;
+  int cnt = fixedChannelCount();
+  uint8_t cur = fixedChannel();
+  size_t n = 0;
+  auto add = [&](int c) {
+    if (n + 2 > max || cs[c].slots < FX_MIN_SLOTS) return;
+    buf[n++] = (uint8_t)c;
+    buf[n++] = (uint8_t)(100u * cs[c].busy / cs[c].slots);
+  };
+  add(cur);
+  for (int i = 0; i < cnt && n + 2 <= max; i++) {
+    int c = (start + i) % cnt;
+    if (c != cur) add(c);
+  }
+  start = (uint8_t)((start + 16) % cnt);
+  s_fxReportMs = now ? now : 1;
+  return n;
+}
+
+void printFixed(Print& out) {
+  if (!fixedFreqMode()) return;
+  portENTER_CRITICAL(&s_mux);
+  FixedState f = s_fx;
+  portEXIT_CRITICAL(&s_mux);
+  out.printf("Fixed:     TDMA on %.3f MHz (home %.3f), net moves %s, %lu move%s", radio::channelMHz(f.cur),
+             radio::channelMHz(fixedHome()), g_settings.netMove ? "on" : "off", (unsigned long)s_fxMoves,
+             s_fxMoves == 1 ? "" : "s");
+  if (f.next != FX_NONE) out.printf(", moving to %.3f MHz at slot %lld", radio::channelMHz(f.next), (long long)f.at);
+  out.print("\r\n");
+  if (s_role != Role::Manager) return;
+  out.print("           busy %:");
+  int shown = 0;
+  for (int c = 0; c < fixedChannelCount() && shown < 16; c++) {
+    int pct = fxBusyPct(c);
+    if (pct < 0 && c != f.cur) continue;
+    out.printf(" %.1f=%s%d%s", radio::channelMHz((uint8_t)c), c == f.cur ? "[" : "", pct, c == f.cur ? "]" : "");
+    shown++;
+  }
+  out.print(shown ? "\r\n" : " (no samples yet)\r\n");
 }
 
 uint16_t currentN() { return s_sch.active ? s_sch.n : g_settings.slots; }

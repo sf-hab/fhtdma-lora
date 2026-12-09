@@ -261,6 +261,12 @@ static size_t slotFiller(radio::SlotKind kind, int64_t slot, uint8_t* buf, size_
     size_t n = net::managerOwnSlotBeacon(slot, buf, max);
     if (n) return n;
   }
+  // Fixed frequency: our survey of the other channels, once a minute.
+  {
+    uint8_t pl[64];
+    size_t n = net::takeChanReport(pl, sizeof(pl));
+    if (n) return buildPacket(PKT_CHRPT, 0, pl, n, buf, max);
+  }
   // Idle member: keepalive every 10 frames so the manager keeps our slot.
   // It carries our call sign too (station ID on the ham bands).
   if (g_settings.netMode == NetMode::Managed &&
@@ -418,7 +424,15 @@ void printStatus(Print& out) {
   out.print("\r\n");
   int64_t t = timebase::nowUs();
   out.printf("Net time:  %lld.%06lld s\r\n", (long long)(t / 1000000), (long long)(t % 1000000));
-  if (radio::hopping()) {
+  if (radio::hopping() && fixedFreqMode()) {
+    int64_t s = radio::currentSlot();
+    out.printf("Slots:     slot %lld (frame position %d of %u), frame %.2f s, T=%d ms, G=%d ms, no hopping\r\n",
+               (long long)s, net::position(s), net::currentN(), net::currentN() * SLOT_US / 1e6, SLOT_US / 1000,
+               GUARD_US / 1000);
+    net::printFixed(out);
+    out.printf("Monitor:   %lu free slots spent listening to other channels (scan shows them)\r\n",
+               (unsigned long)radio::counters().monitorSlots);
+  } else if (radio::hopping()) {
     int64_t s = radio::currentSlot();
     out.printf("Hopping:   yes, slot %lld (frame position %d of %u), channel %u (%.1f MHz)\r\n", (long long)s,
                net::position(s), net::currentN(), radio::currentChannel(),
@@ -429,7 +443,8 @@ void printStatus(Print& out) {
       out.printf(", bench sync every %d slots (hop schedule), acquisition on ch %u", SYNC_PERIOD, g_settings.channel);
     out.print("\r\n");
   } else if (g_settings.hop && g_settings.timeMode != TimeMode::Local) {
-    out.printf("Hopping:   waiting for time sync, listening on ch %u, not transmitting\r\n", g_settings.channel);
+    out.printf("%s waiting for time sync, listening on %.3f MHz, not transmitting\r\n",
+               fixedFreqMode() ? "Fixed:    " : "Hopping:  ", radio::channelMHz(g_settings.channel));
   } else {
     out.printf("Hopping:   off, fixed channel %u (%.1f MHz)%s%s\r\n", g_settings.channel,
                radio::channelMHz(g_settings.channel),

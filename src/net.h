@@ -48,6 +48,13 @@ bool beaconAnnouncesId(const uint8_t* pkt, size_t len);
 // fragmentsLeft = 0 (its last fragment heard) ends the grant.
 void noteMoreToSend(uint8_t addr, int fragmentsLeft);
 
+// --- Fixed frequency (set freq <MHz>): radio task, thread safe ---
+uint8_t slotChannel(int64_t s, bool syncSlot);  // channel for slot s
+bool monitorSlot(int64_t s);      // may listen to another channel in slot s
+uint8_t fixedChannel();           // channel the net is on now
+size_t takeChanReport(uint8_t* buf, size_t max);  // member's survey for the manager (slot filler)
+void printFixed(Print& out);
+
 // --- Status ---
 Role role();
 const char* roleName(Role r);
