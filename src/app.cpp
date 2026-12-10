@@ -263,7 +263,7 @@ static size_t slotFiller(radio::SlotKind kind, int64_t slot, uint8_t* buf, size_
   }
   // Fixed frequency: our survey of the other channels, once a minute.
   {
-    uint8_t pl[64];
+    uint8_t pl[PKT_PAYLOAD_MAX - 1];  // even: channel, busy% pairs
     size_t n = net::takeChanReport(pl, sizeof(pl));
     if (n) return buildPacket(PKT_CHRPT, 0, pl, n, buf, max);
   }

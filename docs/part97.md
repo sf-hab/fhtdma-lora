@@ -113,8 +113,8 @@ net's channel; listen before talk and the channel survey still work. `status` sh
 Part 97 sets no limit on the number of nodes or nets. The limits come from the firmware
 and the band:
 
-- **Per net:** up to 255 nodes. Each node gets one slot per frame, and a frame is N x 140 ms,
-  so 100 nodes means a 14 s frame (each node can send every 14 s) and 255 nodes a 36 s frame.
+- **Per net:** up to 255 nodes. Each node gets one slot per frame, and a frame is N x 120 ms,
+  so 100 nodes means a 12 s frame (each node can send every 12 s) and 255 nodes a 31 s frame.
 - **Orthogonal nets (915 / 33cm):** up to 10 nets per area with no collisions between them,
   so about 1,000 nodes at 100 per net, or about 2,500 at the 255 maximum.
 - **Independent nets:** no fixed limit. Two independent nets land on the same channel in

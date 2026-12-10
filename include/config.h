@@ -198,8 +198,10 @@
 #define CH70_COUNT     10
 
 // ---- TDMA timing (design doc defaults) ----
-#define SLOT_US        140000       // T: slot time (140 ms since 0.7.0, to fit Codec2 3200)
+#define SLOT_US        120000       // T: slot time; fits a 57-byte packet (Codec2 2400 voice)
 #define GUARD_US       5000         // G: guard time; TX starts G/2 into the slot
+// Slots in the 20 s dwell window of Part 15.247 (167 at T = 120 ms).
+#define DWELL_WINDOW_SLOTS ((20000000 + SLOT_US - 1) / SLOT_US)
 // Bench time mode only: every SYNC_PERIOD slots (on the hop channel), and in the slot
 // of each epoch that hops to the fixed channel, the bench master sends its time beacon.
 #define SYNC_PERIOD    32
@@ -208,9 +210,10 @@
 #define PKT_HEADER_LEN 6
 #define PKT_TEXT_MAX   42           // text per packet stays 42 characters (48-byte packets)
 #define MSG_TEXT_MAX   200          // long texts go as up to 5 fragments (msg.h)
-// Largest payload (voice). A 70-byte packet is 126 ms on air at SF7/125 kHz: it fits a
-// 140 ms slot with G = 5 ms, and 3 hits on one channel in 20 s stay under 400 ms.
-#define PKT_PAYLOAD_MAX 64
-#define PKT_MAX_LEN    (PKT_HEADER_LEN + PKT_PAYLOAD_MAX)   // 70 bytes
+// Largest payload (voice, beacon). A 57-byte packet is 105.7 ms on air at SF7/125 kHz
+// (58 bytes would be 110.8): it fits a 120 ms slot with G = 5 ms and a few ms of TX
+// latency, and 3 hits on one channel in 20 s stay under 400 ms.
+#define PKT_PAYLOAD_MAX 51
+#define PKT_MAX_LEN    (PKT_HEADER_LEN + PKT_PAYLOAD_MAX)   // 57 bytes
 
-#define FW_VERSION     "0.26.0"
+#define FW_VERSION     "0.27.0"

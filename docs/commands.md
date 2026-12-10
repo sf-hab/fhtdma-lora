@@ -22,7 +22,7 @@ text                 text mode: up to 200 chars per line, @CALL for one node; ex
 test on|off          ping in every own slot (hop on) or every interval (hop off)
 set retries <0-5>    resend an unacknowledged text up to n times [2]
 set voice on|off     PTT sends Codec2 voice [on]
-set codec <rate>     Codec2 3200, 2400, 1600 or 1200 [2400]
+set codec <rate>     Codec2 2400, 1600 or 1200 [2400]
 
 -- This node --
 set mycall <CALL>    own call sign, 1-8 characters, unique on the net (needed on ham bands)

@@ -1,7 +1,7 @@
 #pragma once
 #include <Arduino.h>
 
-// Adaptive TX power ("ADR" within the fixed SF7 / 140 ms slot plan: a slower
+// Adaptive TX power ("ADR" within the fixed SF7 / 120 ms slot plan: a slower
 // spreading factor would not fit a 48-byte packet in a slot, so only power
 // adapts). Nodes tell the power they send with in ALIVE, POS, TEST, ACK and
 // manager beacons. From that and the received signal each node estimates the

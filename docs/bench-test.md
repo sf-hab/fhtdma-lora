@@ -20,7 +20,7 @@
 The bench time master and the net manager don't have to be the same board.
 
 **Bench sync slots:** in bench time mode the master sends its time beacon every
-32nd slot (4.48 s) on that slot's hop channel, and once per 127-slot epoch (17.8 s)
+32nd slot (3.84 s) on that slot's hop channel, and once per 127-slot epoch (15.2 s)
 in the slot whose hop channel is the fixed channel (`set ch`, default 63), where
 unsynced nodes listen. So a new node syncs within about 18 s, and the beacons follow
 the hop schedule like everything else (equal channel use, Part 15.247). The master

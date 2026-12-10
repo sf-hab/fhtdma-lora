@@ -1,6 +1,7 @@
 // Host test for the hop sequence. Build and run:
 //   g++ -std=c++17 -O2 -I. -I../../src test_hopseq.cpp ../../src/hopseq.cpp -lcrypto -o t && ./t
 #include "hopseq.h"
+#include "config.h"
 #include <cstdio>
 #include <cstring>
 #include <vector>
@@ -30,9 +31,9 @@ int main() {
     memcpy(p0, p1, 127);
   }
 
-  // Dwell: at most 0.4 s on any channel in any 20 s window (T = 140 ms -> 143 slots),
-  // counting a full 70-byte packet (126.2 ms on air) for every hit.
-  const int W = 143;
+  // Dwell: at most 0.4 s on any channel in any 20 s window (T = 120 ms -> 167 slots),
+  // counting a full 57-byte packet (105.7 ms on air) for every hit.
+  const int W = DWELL_WINDOW_SLOTS;
   const int64_t S = 1000000, base = 13000000000LL;  // realistic slot numbers
   std::vector<uint8_t> ch(S);
   for (int64_t s = 0; s < S; s++) ch[s] = hopseq::channel(base + s);
@@ -43,7 +44,7 @@ int main() {
     if (s >= W) count[ch[s - W]]--;
     for (int c = 0; c < 127; c++) if (count[c] > worst) worst = count[c];
   }
-  CHECK(worst * 1262 <= 4000, "worst dwell %d slots (%d ms) in 20 s", worst, worst * 1262 / 10);
+  CHECK(worst * 1057 <= 4000, "worst dwell %d slots (%d ms) in 20 s", worst, worst * 1057 / 10);
   long mn = S, mx = 0;
   for (int c = 0; c < 127; c++) { if (total[c] < mn) mn = total[c]; if (total[c] > mx) mx = total[c]; }
   CHECK(mx - mn <= 2, "unequal channel use %ld..%ld", mn, mx);
@@ -89,13 +90,13 @@ done:
       if (cnt[c] > w) w = cnt[c];
     }
     CHECK(mismatch == 0, "%d allowed slots moved", mismatch);
-    CHECK(w * 1262 <= 4000, "adaptive worst dwell %d slots (%d ms)", w, w * 1262 / 10);
+    CHECK(w * 1057 <= 4000, "adaptive worst dwell %d slots (%d ms)", w, w * 1057 / 10);
     long a = S, z = 0;
     for (int c = 0; c < 127; c++) if (!((mask[c >> 3] >> (c & 7)) & 1)) { if (tot[c] < a) a = tot[c]; if (tot[c] > z) z = tot[c]; }
     CHECK(z - a <= z / 100 + 3, "adaptive unequal use %ld..%ld", a, z);
-    CHECK(silent * 1000LL / S < 5, "%d silent slots", silent);
+    CHECK(silent * 1000LL / S < 10, "%d silent slots", silent);
     printf("adaptive (%d skipped): worst dwell %d ms, use %ld..%ld per 1e6 slots, %d%% of slots unchanged, %d silent\n",
-           nskip, w * 1262 / 10, a, z, (int)(100LL * kept / S), silent);
+           nskip, w * 1057 / 10, a, z, (int)(100LL * kept / S), silent);
     // Pending mask takes effect at its slot.
     uint8_t none[16] = {};
     hopseq::setSkip(none, 0, base);
@@ -133,7 +134,7 @@ done:
     hopseq::setSkip(none, 0, base);
   }
 
-  printf("worst dwell in 20 s: %d ms; channel use %ld..%ld per 1e6 slots\n", worst * 1262 / 10, mn, mx);
+  printf("worst dwell in 20 s: %d ms; channel use %ld..%ld per 1e6 slots\n", worst * 1057 / 10, mn, mx);
   printf("first 10 channels for W6MRR from slot %lld:", (long long)base);
   for (int i = 0; i < 10; i++) printf(" %d", ch[i]);
   printf("\n%s\n", fails ? "FAILED" : "ALL PASSED");

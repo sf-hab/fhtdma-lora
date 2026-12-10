@@ -22,7 +22,7 @@
 // are used, each at most once, rotating for equal use; so a channel gets at
 // most one extra slot in any three epochs (a 20 s window spans at most three),
 // and only where the window around it holds at most 2 of its own slots. So no
-// channel is used more than 3 times in any 20 s (3 x 126 ms < 400 ms). A
+// channel is used more than 3 times in any 20 s (3 x 106 ms < 400 ms). A
 // skipped slot with no safe substitute, and every skipped slot in the first
 // two epochs after a mask change, is silent (txAllowed() = false).
 namespace hopseq {

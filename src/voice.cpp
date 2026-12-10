@@ -13,9 +13,9 @@
 namespace voice {
 
 // Header flags byte: codec mode (high 4 bits) | frame count (low 4 bits). Payload: the
-// frames only (up to 64 bytes): per 140 ms slot, Codec2 3200 fits 8 frames (160 ms),
-// 2400 fits 10 (200 ms). That margin lets the
-// talker catch up after the slots it has to skip (beacon, bench sync).
+// frames only (up to 51 bytes): per 120 ms slot, Codec2 2400 fits 8 frames (160 ms),
+// 1600 fits 6 (240 ms), 1200 fits 8 (320 ms). That margin lets the talker catch up
+// after the slots it has to skip (beacon, bench sync).
 static const int SLOT_MS = SLOT_US / 1000;
 static const uint32_t TOT_MS = 180000;     // time-out timer: a stuck PTT gives up the floor after 3 min
 static const uint32_t BUSY_MS = 400;        // floor stays busy this long after the last packet
@@ -126,9 +126,10 @@ static float slotShare(bool window) {
   if (window) f -= 1.0f / WINDOW_EVERY;
   return f;
 }
-// Audio one voice packet can carry, ms (64-byte payload, at most 15 frames).
+// Audio one voice packet can carry, ms (PKT_PAYLOAD_MAX bytes of whole frames).
 static int msPerPacket(int bitrate) {
-  return bitrate == 3200 ? 160 : bitrate == 2400 ? 200 : bitrate == 1600 ? 320 : 400;
+  int bpf = bitrate == 1600 ? 8 : 6, ms = bitrate == 2400 ? 20 : 40;
+  return PKT_PAYLOAD_MAX / bpf * ms;
 }
 // The audio keeps up when packets carry at least one slot of audio on average.
 static bool keepsUp(int bitrate, bool window) { return msPerPacket(bitrate) * slotShare(window) >= SLOT_MS; }
@@ -136,7 +137,7 @@ static bool keepsUp(int bitrate, bool window) { return msPerPacket(bitrate) * sl
 // At PTT: the codec rate that keeps up with this net's slots (step down from the
 // setting if needed), and whether there is room for the ACK/telemetry window.
 static void pickRate() {
-  static const int rates[] = {3200, 2400, 1600, 1200};
+  static const int rates[] = {2400, 1600, 1200};
   int want = g_settings.voiceBitrate;
   for (int r : rates)
     if (r <= want && keepsUp(r, false)) { want = r; break; }

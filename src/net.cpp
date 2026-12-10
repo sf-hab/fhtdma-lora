@@ -26,6 +26,7 @@ static const uint32_t N_CHANGE_LEAD = 3;       // frames of notice before N chan
 static const uint16_t N_MIN = 4;
 static const uint16_t N_MAX = 256;
 static const uint8_t FLAG_ID_PAUSE = 0x01;
+static const uint8_t FLAG_HS_PART = 0x06;  // bits 1-2: which quarter of the hop set mask this beacon carries
 static const uint32_t ID_PAUSE_MS = 15000;  // CW + RTTY ID takes up to about 10 s
 
 // Beacon payload layout (max 42 bytes)
@@ -49,8 +50,9 @@ enum : int {
   B_LEN2 = 42,
   B_HSVER = 42,   // 1  0.19+, only when a hop set was ever set: hop set version (1-255)
   B_HSFROM = 43,  // 4  slot (low 32 bits) from which it is in effect (next epoch boundary)
-  B_HSMASK = 47,  // 16 skipped channels, bit c of byte c/8
-  B_LEN3 = 63,
+  B_HSMASK = 47,  // 4  one quarter of the skipped-channel mask (bit c of byte c/8),
+                  //    quarter in B_FLAGS bits 1-2; four beacons carry the whole mask
+  B_LEN3 = 51,
   // Fixed-frequency nets (0.26+) send these instead of the hop set:
   B_FXMAGIC = 42, // 1  FX_MAGIC
   B_FXCUR = 43,   // 1  channel the net is on
@@ -150,6 +152,11 @@ static int s_reqNext = 0;
 static uint8_t s_hsVer = 0;       // 0 = never set: full set, no beacon bytes
 static uint8_t s_hsMask[16];
 static int64_t s_hsFrom = 0;
+static uint8_t s_hsPart = 0;      // manager: quarter of the mask in the next beacon
+// Member: quarters of a new hop set collected so far (applied once all four are in).
+static uint8_t s_hsRxVer = 0, s_hsRxGot = 0;
+static uint32_t s_hsRxFrom = 0;
+static uint8_t s_hsRxMask[16];
 static uint32_t s_hsSkipMs[127];  // manager: when each channel was skipped (0 = not)
 static uint32_t s_hsLastEvalMs = 0;
 static const uint32_t HS_EVAL_MS = 60000;            // look at the survey every minute
@@ -196,6 +203,8 @@ static void hopSetClear() {
   memset(s_hsMask, 0, sizeof(s_hsMask));
   memset(s_hsSkipMs, 0, sizeof(s_hsSkipMs));
   s_hsFrom = 0;
+  s_hsRxVer = 0;
+  s_hsRxGot = 0;
   hopseq::setSkip(none, 0, nowSlot());
 }
 static int s_dirCursor = 0;
@@ -578,10 +587,12 @@ static void managerBuildBeacon() {
     put32(pl + B_FXAT, (uint32_t)s_fx.at);
     portEXIT_CRITICAL(&s_mux);
     plen = B_LEN4;
-  } else if (s_hsVer) {  // hop set: the whole mask in every beacon, so joiners pick it up
+  } else if (s_hsVer) {  // hop set: a quarter of the mask in each beacon, round and round
     pl[B_HSVER] = s_hsVer;
     put32(pl + B_HSFROM, (uint32_t)s_hsFrom);
-    memcpy(pl + B_HSMASK, s_hsMask, 16);
+    pl[B_FLAGS] |= (uint8_t)(s_hsPart << 1);
+    memcpy(pl + B_HSMASK, s_hsMask + 4 * s_hsPart, 4);
+    s_hsPart = (uint8_t)((s_hsPart + 1) & 3);
     plen = B_LEN3;
   }
   size_t len = buildPkt(PKT_NET, s_sch.myAddr, pl, plen, pkt);
@@ -693,7 +704,8 @@ static void managerUpdateHopSet() {
   wantedMask(want, true);
   if (!memcmp(want, s_hsMask, 16)) return;
   int64_t s = nowSlot();
-  int64_t from = s + 3 * (int64_t)s_sch.n + 8;
+  // Six frames ahead: members need four beacons for the four quarters of the mask.
+  int64_t from = s + 6 * (int64_t)s_sch.n + 8;
   if (!hopseq::setSkip(want, from, s, !orthMode())) return;
   uint8_t blocked[16] = {0};
   blockedBase(blocked);
@@ -992,10 +1004,19 @@ static void onBeacon(uint8_t src, const uint8_t* p, size_t plen, int64_t slot) {
     }
   } else if (plen >= B_LEN3 && p[B_HSVER]) {
     if (p[B_HSVER] != s_hsVer) {
-      int64_t from = fromLow32(get32(p + B_HSFROM), ref);
-      if (hopseq::setSkip(p + B_HSMASK, from, nowSlot(), !orthMode())) {
+      uint32_t from32 = get32(p + B_HSFROM);
+      if (p[B_HSVER] != s_hsRxVer || from32 != s_hsRxFrom) {  // a new set: start collecting
+        s_hsRxVer = p[B_HSVER];
+        s_hsRxFrom = from32;
+        s_hsRxGot = 0;
+      }
+      int part = (p[B_FLAGS] & FLAG_HS_PART) >> 1;
+      memcpy(s_hsRxMask + 4 * part, p + B_HSMASK, 4);
+      s_hsRxGot |= (uint8_t)(1 << part);
+      int64_t from = fromLow32(from32, ref);
+      if (s_hsRxGot == 0x0F && hopseq::setSkip(s_hsRxMask, from, nowSlot(), !orthMode())) {
         s_hsVer = p[B_HSVER];
-        memcpy(s_hsMask, p + B_HSMASK, 16);
+        memcpy(s_hsMask, s_hsRxMask, 16);
         s_hsFrom = from;
         int k = hopseq::skipCount(s_hsMask);
         terminal::printAsync("* Hop set v%u from the manager: %d channel%s skipped", s_hsVer, k, k == 1 ? "" : "s");

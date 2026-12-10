@@ -2,7 +2,7 @@
 
 Firmware for a frequency-hopped TDMA LoRa network: US 902-928 MHz under FCC Part 15.247,
 or the 33 cm and 70 cm amateur bands under Part 97. Time comes from GPS (PPS) or, on a
-bench, from one board acting as time master. Current version: **0.26.0**.
+bench, from one board acting as time master. Current version: **0.27.0**.
 
 | Board | Radio | PlatformIO env |
 |-------|-------|----------------|
@@ -97,13 +97,13 @@ A node at a Raspberry Pi bridge needs only its USB cable ([fhtdma-pi](https://gi
 
 ## How it works
 
-- **TDMA:** slot T = 140 ms, guard G = 5 ms (TX starts 2.5 ms into the slot), N slots per
+- **TDMA:** slot T = 120 ms, guard G = 5 ms (TX starts 2.5 ms into the slot), N slots per
   frame (default 8, up to 256). Text packets are 48 bytes (95.5 ms at SF7/125 kHz, 42
-  characters each; longer texts up to 200 characters go as several); voice packets are up
-  to 70 bytes (126 ms).
+  characters each; longer texts up to 200 characters go as several); voice packets and
+  beacons are up to 57 bytes (105.7 ms).
 - **Hopping:** every slot on a new channel, in an order seeded by the net call sign
   (`set call`, same on every node). 127 channels on 902.3-927.5 MHz; on 70 cm, 10
-  channels on 433.1-434.9 MHz (movable, `set base70`). Worst-case dwell is 378 ms per 20 s on one channel (Part
+  channels on 433.1-434.9 MHz (movable, `set base70`). Worst-case dwell is 317 ms per 20 s on one channel (Part
   15 limit 400 ms).
 - **Call signs:** each node has its own call sign (`set mycall`, up to 8 characters),
   shown on every received line, message and the OLED. Packets carry a 1-byte node ID.
@@ -111,7 +111,7 @@ A node at a Raspberry Pi bridge needs only its USB cable ([fhtdma-pi](https://gi
   node's slot is its `set id`.
 - **Time:** `set time gps` (PPS), or on a bench one `benchmaster` and the rest `bench`.
   A master that hears a master with a lower ID steps down to `bench`.
-- **Voice (Heltec V3):** Codec2 push-to-talk at 3200, 2400 (default), 1600 or 1200 bit/s.
+- **Voice (Heltec V3):** Codec2 push-to-talk at 2400 (default), 1600 or 1200 bit/s.
   The talker gets every slot while PTT is held.
 - **Bands:** `set band 915` (Part 15, default), `33cm` or `70cm` (Part 97: needs
   `set mycall`; identifies by CW and RTTY on a fixed frequency).

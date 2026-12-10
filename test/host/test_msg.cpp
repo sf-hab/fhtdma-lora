@@ -61,7 +61,7 @@ int main() {
   g_settings.textRetries = 2;
   strcpy(g_settings.name, "W6MRR");
   const char* why;
-  uint32_t wait = (2 * 8 + 4) * 140;
+  uint32_t wait = (2 * 8 + 4) * (SLOT_US / 1000);
 
   printf("1. broadcast heard by two nodes, no retry\n");
   CHECK(msg::send("hello all", why), "send");

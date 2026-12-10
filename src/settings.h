@@ -43,7 +43,7 @@ struct Settings {
   int8_t audioGainDb;     // audio output gain, -40..+30 dB
   int8_t micGainDb;       // mic gain, -10..+30 dB
   bool voiceOn;           // PTT sends Codec2 voice
-  uint16_t voiceBitrate;  // Codec2 mode: 3200, 2400, 1600 or 1200
+  uint16_t voiceBitrate;  // Codec2 mode: 2400, 1600 or 1200
   Band band;
   StationId stationId;    // amateur bands: how the node identifies (97.119)
   uint32_t idFreqKHz;     // fixed CW/RTTY ID frequency, 0 = the fixed channel (set ch)

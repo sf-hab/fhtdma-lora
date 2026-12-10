@@ -1,4 +1,5 @@
 #include "hopseq.h"
+#include "config.h"
 #include <string.h>
 #include <ctype.h>
 
@@ -236,7 +237,7 @@ static void buildSub(int64_t e) {
       bool ok = true;
       for (int k = 0; k + 2 < 5 && ok; k++) {
         int64_t lo = n[k] < p ? n[k] : p, hi = n[k + 2] > p ? n[k + 2] : p;
-        if (hi - lo <= 142) ok = false;  // a 20 s window (143 slots) would hold 4
+        if (hi - lo < DWELL_WINDOW_SLOTS) ok = false;  // a 20 s window would hold 4
       }
       if (!ok) continue;
       used[c] = true;

@@ -14,25 +14,27 @@ resumes. If someone is already talking, PTT prints "Channel busy" and waits. A t
 that holds PTT for more than 3 minutes (a stuck button) gives up the floor until PTT is
 released. If a talker vanishes mid-transmission, listeners free the floor after 0.4 s.
 
-| Codec2 | Frame          | Per slot (140 ms)         | Notes |
-|--------|----------------|---------------------------|-------|
-| 3200   | 8 bytes, 20 ms | up to 8 frames, 64 bytes  | best quality; 160 ms of audio per slot, so it can skip about 1 slot in 8 |
-| 2400   | 6 bytes, 20 ms | up to 10 frames, 60 bytes | default; good quality with good audio hardware set up right |
-| 1600   | 8 bytes, 40 ms | up to 8 frames, 64 bytes  | |
-| 1200   | 6 bytes, 40 ms | up to 10 frames, 60 bytes | lower quality |
+| Codec2 | Frame          | Per slot (120 ms)        | Notes |
+|--------|----------------|--------------------------|-------|
+| 2400   | 6 bytes, 20 ms | up to 8 frames, 48 bytes | default; good quality with good audio hardware set up right |
+| 1600   | 8 bytes, 40 ms | up to 6 frames, 48 bytes | |
+| 1200   | 6 bytes, 40 ms | up to 8 frames, 48 bytes | lower quality |
 
-**Rate step-down.** A packet at 3200 carries only 160 ms of audio, so 3200 keeps up
-only while the talker gets at least 7 slots in 8. In a small managed net (N = 4 gives the
-beacon every 4th slot) or with bench sync slots it can't. At PTT the node works out its
-share of slots and, if `set codec` can't keep up, talks at the next lower rate that can and
-prints `! Codec2 3200 can't keep up with N=4 (72% of slots): using 2400 for now`. The setting
-itself is kept, so 3200 comes back once N grows. Listeners follow the rate in the header.
+Codec2 3200 isn't offered: its packets don't fit a 120 ms slot with room to catch up.
+
+**Rate step-down.** A packet at 2400 carries up to 160 ms of audio, so 2400 keeps up
+while the talker gets at least 3 slots in 4. In a very small managed net (N = 4 gives the
+beacon every 4th slot) with bench sync slots it can't. At PTT the node works out its share
+of slots and, if `set codec` can't keep up, talks at the next lower rate that can and
+prints `! Codec2 2400 can't keep up with N=4 (72% of slots): using 1600 for now`. The
+setting itself is kept, so 2400 comes back once N grows (N = 5 or more is enough).
+Listeners follow the rate in the header.
 
 **ACK window during long PTT holds.** While one node holds the floor, nobody else
 would be able to send texts, acknowledgements or position reports. So the talker leaves one
-slot in 32 (about every 4.5 s, the slot with `slot % 32 == 16`) to its normal owner, who
+slot in 32 (about every 3.8 s, the slot with `slot % 32 == 16`) to its normal owner, who
 can send whatever it has queued there. It only does this when its codec still keeps up
-without that slot; otherwise PTT prints `[TX voice, Codec2 3200, no ACK window]`.
+without that slot; otherwise PTT prints `[TX voice, Codec2 2400, no ACK window]`.
 Listeners work out the same thing from the talker's codec and N. Text retries are also held back while voice is on the air, so a text
 sent during a long talk isn't given up before the window comes round.
 
@@ -41,12 +43,12 @@ follow whatever the talker sends. Playback starts with about 210 ms buffered, so
 mouth-to-ear delay is roughly 300-400 ms. The net manager doesn't free silent nodes'
 slots while voice is active. Voice needs hop on and time sync (bench or gps).
 
-Commands: `set voice on|off`, `set codec 3200|2400|1600|1200`, and `status` shows voice
+Commands: `set voice on|off`, `set codec 2400|1600|1200`, and `status` shows voice
 counters (packets, lost, encode/decode time). `audio gain` sets playback volume.
 
 ### Getting good voice
 
-Codec2 at 2400 bit/s, the default, gives good voice with the 140 ms slots as they are, as
+Codec2 at 2400 bit/s, the default, gives good voice in the 120 ms slots, as
 long as the audio hardware is good and the levels are right. Bad audio almost always comes
 from the mic end, most often from overload.
 
@@ -64,8 +66,7 @@ from the mic end, most often from overload.
 4. **Set the speaker level** with `audio gain <dB>` (-40 to 30, default -12). Too much gain
    distorts in the amplifier, which sounds like a codec problem but isn't.
 
-`set codec 3200` is a little better when the net has the slots for it (see the step-down
-above). 1600 and 1200 are for poor links only.
+1600 and 1200 are for very small nets (see the step-down above) and poor links only.
 
 Codec2 comes from https://github.com/meshtastic/ESP32_Codec2 (pinned in platformio.ini,
 heltec_v3 env only). It downloads on the first build.
@@ -176,7 +177,8 @@ voice and station ID are sent regardless, so the net's timing doesn't depend on 
 
 The manager looks at its survey every minute and skips channels that were busy in at least
 `set hopbusy` percent of quiet slots (default 20%, at least 30 slots measured). The skipped
-set rides in every beacon (21 extra bytes) and takes effect a few frames later at an epoch
+set rides in the beacons (9 extra bytes, a quarter of the set in each, so the whole set
+takes four frames) and takes effect a few frames later at an epoch
 boundary, so all members switch together; `scan` and `status` show it. Skipped channels get
 a fresh look after 30 minutes. The bench acquisition channel (`set ch`) is never skipped,
 and 70 cm (10 frequencies) never adapts. `set hopadapt off` keeps all 127 channels.
@@ -187,11 +189,13 @@ How it stays inside Part 15.247:
 - Allowed channels keep their own slots. A skipped channel's slot goes to an allowed
   channel. Substitutes rotate so every allowed channel is used equally on average (within
   0.3% in the host test). Each channel gets at most one extra slot in any three epochs, and
-  only where it doesn't already have 3 slots in a 20 s window. So no channel is used more
-  than 3 times in 20 s: 3 x 126 ms = 378 ms, under the 400 ms dwell limit even with voice.
+  only where it doesn't already have 3 slots in a 20 s window (167 slots). So no channel is
+  used more than 3 times in 20 s: 3 x 106 ms = 317 ms, under the 400 ms dwell limit even with
+  voice.
   `test/host/test_hopseq.cpp` checks this over a million slots.
 - A slot with no safe substitute stays silent. So does every skipped slot in the first two
-  epochs (about 36 s) after a change. That is about 0.02% of slots in steady state.
+  epochs (about 30 s) after a change. With all 31 channels skipped that is under 1% of slots
+  in steady state, and none with up to about 20 skipped.
 
 ### Blocking known transmitters
 
@@ -298,7 +302,7 @@ by giving them different home channels.
 
 **Home channel.** The frequency you set is the net's home. A node starting up, or one that
 has lost the net, listens there. While the net is on another channel, the manager still
-sends a beacon on the home channel about every 6 seconds (in its own slot), and 1 bench sync
+sends a beacon on the home channel about every 5 seconds (in its own slot), and 1 bench sync
 slot in 4 goes out there, so newcomers and lost nodes find the net and follow it.
 
 **Monitoring.** In managed nets, a node uses slots that nobody owns to listen on the other
@@ -332,7 +336,7 @@ has no manager, so it stays on the home channel without monitoring or moves.
 ## Adaptive TX power
 
 The spreading factor stays SF7: at SF8 a 48-byte packet takes about 175 ms and doesn't fit
-a 140 ms slot, and 250 kHz bandwidth would break the 50-channel rule of Part 15.247. So the
+a 120 ms slot, and 250 kHz bandwidth would break the 50-channel rule of Part 15.247. So the
 "adaptive data rate" part that fits is power. Every node tells the power it sends with
 (in keepalives, position reports, test pings, acknowledgements and the manager's beacon).
 From that and the signal it receives, each node estimates the path loss to every node of
@@ -346,14 +350,14 @@ node sets it. CW/RTTY station ID always goes at `set power`.
 
 ### Faster spreading factor for close nets
 
-`set sf 6` or `set sf 5` makes every packet shorter on air. The 140 ms slot plan stays the
+`set sf 6` or `set sf 5` makes every packet shorter on air. The 120 ms slot plan stays the
 same, so the gain is less airtime, less dwell and less battery, not more throughput:
 
-| SF | 48-byte text | 70-byte voice | sensitivity | range vs SF7 |
+| SF | 48-byte text | 57-byte voice or beacon | sensitivity | range vs SF7 |
 |----|--------------|---------------|-------------|--------------|
-| 7 (default) | 92 ms | 126 ms | -123 dBm | |
-| 6 | 55 ms | 73 ms | about -120 dBm | about 70% |
-| 5 | 31 ms | 42 ms | about -117 dBm | about 50% |
+| 7 (default) | 96 ms | 106 ms | -123 dBm | |
+| 6 | 53 ms | 61 ms | about -120 dBm | about 70% |
+| 5 | 32 ms | 35 ms | about -117 dBm | about 50% |
 
 Every node of a net must use the same SF, since a node on another SF hears nothing. So
 set it on each node, like the net call. SF6 and SF5 work on SX1262 boards only (Heltec V3,
@@ -369,9 +373,9 @@ Aim for at least 15 dB before switching. Adaptive power uses the sensitivity of 
 
 **62.5 kHz bandwidth at SF5.** `set bw 62.5` (after `set sf 5`) halves the
 bandwidth: about 3 dB more sensitivity (about -120 dBm, close to SF6) and a narrower
-signal, at twice the airtime of SF5/125 (text about 62 ms, voice about 84 ms, still well
-inside the 140 ms slot). It is accepted only at SF5: at SF6 a voice packet would take
-about 143 ms and no longer fit the slot. `set sf 6` or `7` puts the bandwidth back to 125.
+signal, at twice the airtime of SF5/125 (text about 63 ms, voice about 71 ms, still well
+inside the 120 ms slot). It is accepted only at SF5: at SF6 a voice packet would take
+about 121 ms and no longer fit the slot. `set sf 6` or `7` puts the bandwidth back to 125.
 As with SF, every node of the net must use the same bandwidth. SX1262 boards only.
 `set bw 125` returns to the default.
 

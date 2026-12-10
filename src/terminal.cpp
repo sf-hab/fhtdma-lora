@@ -85,7 +85,7 @@ static void help() {
       "  set time <mode>      local | bench | benchmaster | gps\r\n"
       "  set gps <rx> [tx] [pps]  GPS pins (rx = pin wired to GPS TX); reboot to apply\r\n"
       "  set voice on|off     PTT sends Codec2 voice to the net\r\n"
-      "  set codec <rate>     Codec2 bit rate: 3200, 2400 (default), 1600 or 1200\r\n"
+      "  set codec <rate>     Codec2 bit rate: 2400 (default), 1600 or 1200\r\n"
       "  set stationid <how>  ham bands: both (CW + RTTY, default) | cw | fsk | lora (packet only)\r\n"
       "  set idfreq <MHz>     CW/RTTY ID frequency, or 'default' (the fixed channel)\r\n"
       "  set posint <s>       position report at least every s seconds (10-3600, 0 = off)\r\n"
@@ -416,8 +416,8 @@ static void cmdSet(char* key, char* val, bool extra) {
     }
   } else if (!strcasecmp(key, "codec")) {
     long v;
-    if (!parseNum(val, 1200, 3200, v) || (v != 3200 && v != 2400 && v != 1600 && v != 1200)) {
-      Serial.print("codec must be 3200, 2400, 1600 or 1200\r\n");
+    if (!parseNum(val, 1200, 3200, v) || (v != 2400 && v != 1600 && v != 1200)) {
+      Serial.print("codec must be 2400, 1600 or 1200 (3200 doesn't fit a 120 ms slot)\r\n");
       return;
     }
     if (!voice::setMode((int)v)) {
@@ -512,7 +512,7 @@ static void cmdSet(char* key, char* val, bool extra) {
       g_settings.narrowBw = false;
     } else if (!strcmp(val, "62.5") || !strcmp(val, "62")) {
       if (g_settings.sf != 5) {
-        Serial.print("62.5 kHz needs set sf 5 first: at SF6/SF7 a voice packet doesn't fit a 140 ms slot\r\n");
+        Serial.print("62.5 kHz needs set sf 5 first: at SF6/SF7 a voice packet doesn't fit a 120 ms slot\r\n");
         return;
       }
       g_settings.narrowBw = true;

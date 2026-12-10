@@ -2,7 +2,7 @@
 #include <Arduino.h>
 #include "config.h"
 
-// 6-byte header, then up to 42 bytes of text or 64 bytes of voice (70 bytes on air max).
+// 6-byte header, then up to 42 bytes of text or 51 bytes of voice or beacon (57 bytes on air max).
 //   [0] version (2 bits) | type (6 bits)
 //   [1] net tag (first byte of SHA-256 of the net call sign)
 //   [2] source node id
