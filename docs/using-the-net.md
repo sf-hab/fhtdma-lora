@@ -118,8 +118,11 @@ own slot, and after about two frames the terminal shows who heard it:
 [heard by 3: KD2ABC, W6MRR-2, K6ATV] "net check, anyon..."
 ```
 
-Start a line with `@CALL ` to address one node, for example `@KD2ABC meet at 5`. Everyone
-still sees it, but only KD2ABC acknowledges it:
+Start a line with `@` and the node's call sign to address one node, for example
+`@KD2ABC meet at 5` (the call sign itself, not the word CALL). Everyone still sees it, but
+only KD2ABC acknowledges it. The node won't send to its own call, or to the literal word
+CALL, and lists the calls in the net instead. A call that isn't in the net gets a note but
+still goes out, since a Pi bridge may know it on another net:
 
 ```
 [delivered to KD2ABC] "@KD2ABC meet at..."

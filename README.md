@@ -2,7 +2,7 @@
 
 Firmware for a frequency-hopped TDMA LoRa network: US 902-928 MHz under FCC Part 15.247,
 or the 33 cm and 70 cm amateur bands under Part 97. Time comes from GPS (PPS) or, on a
-bench, from one board acting as time master. Current version: **0.27.0**.
+bench, from one board acting as time master. Current version: **0.27.1**.
 
 | Board | Radio | PlatformIO env |
 |-------|-------|----------------|
@@ -117,8 +117,8 @@ A node at a Raspberry Pi bridge needs only its USB cable ([fhtdma-pi](https://gi
   `set mycall`; identifies by CW and RTTY on a fixed frequency).
 - **Position reports:** each node sends its GPS position (or a fixed one) in its own slot,
   more often when it moves or climbs; `pos` lists everyone's position, distance and bearing.
-- **Texts:** acknowledged by the nodes that hear them and resent if nobody does; `@CALL`
-  addresses one node; up to 200 characters.
+- **Texts:** acknowledged by the nodes that hear them and resent if nobody does; `@` and a
+  call sign (e.g. `@KD2ABC meet at 5`) addresses one node; up to 200 characters.
 - **Channels:** every node measures idle channels (`scan`) and holds a packet if its slot's
   channel is busy. The manager leaves busy and hand-blocked channels (`set block`) out of
   the hop set for the whole net.

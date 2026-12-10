@@ -741,8 +741,9 @@ static void pinScan() {
     // Already inputs: leave their setup alone and just read them.
     bool input = p == g_settings.gpsRx || p == g_settings.gpsPps;
 #if HAS_AUDIO
-    input = input || p == PIN_PTT || p == PIN_MIC_SD;
-    bool driven = p == PIN_AUDIO_OUT || p == PIN_MIC_SCK || p == PIN_MIC_WS;
+    // Audio pins carry the mic's I2S data and clocks (busy all the time) or PTT:
+    // never a GPS, so leave them out.
+    bool driven = p == PIN_AUDIO_OUT || p == PIN_MIC_SCK || p == PIN_MIC_WS || p == PIN_MIC_SD || p == PIN_PTT;
 #else
     bool driven = pinUse(p) != nullptr;
 #endif
@@ -781,6 +782,51 @@ static void pinScan() {
 }
 
 static void printScan(bool all);
+
+// Text mode, "@CALL text": catch a target that can't work before sending. Returns
+// false (and says why) to refuse; an unknown call only gets a note, since a Pi bridge
+// may know it on another net.
+struct KnownCalls {
+  char list[120];
+  bool found;
+  const char* want;
+};
+static void collectCall(const char* name, void* ctx) {
+  KnownCalls* k = (KnownCalls*)ctx;
+  if (!strcasecmp(name, g_settings.name)) return;
+  if (!strcasecmp(name, k->want)) k->found = true;
+  size_t n = strlen(k->list);
+  if (n + strlen(name) + 2 < sizeof(k->list)) snprintf(k->list + n, sizeof(k->list) - n, "%s%s", n ? " " : "", name);
+}
+static bool checkDirected(const char* line) {
+  if (line[0] != '@') return true;
+  char to[16];
+  size_t i = 0;
+  while (line[i + 1] && line[i + 1] != ' ' && line[i + 1] != ',' && line[i + 1] != ':' && i < sizeof(to) - 1) {
+    to[i] = line[i + 1];
+    i++;
+  }
+  to[i] = 0;
+  KnownCalls k = {{0}, false, to};
+  net::forEachName(collectCall, &k);
+  const char* known = k.list[0] ? k.list : "none heard yet (see who)";
+  if (!to[0] || strchr(line, ' ') == nullptr) {
+    Serial.printf("(not sent: put the call sign right after @ and then the text, e.g. @W6MRR-2 hello. Calls in this net: %s)\r\n", known);
+    return false;
+  }
+  if (!strcasecmp(to, "ALL")) return true;  // every net behind a Pi bridge
+  if (!strcasecmp(to, g_settings.name)) {
+    Serial.printf("(not sent: %s is this node's own call. Calls in this net: %s)\r\n", to, known);
+    return false;
+  }
+  if (!k.found && !strcasecmp(to, "CALL")) {
+    Serial.printf("(not sent: replace CALL with the call sign, e.g. @W6MRR-2 hello. Calls in this net: %s)\r\n", known);
+    return false;
+  }
+  if (!k.found && !bridge::isRemote(to))
+    Serial.printf("(note: %s isn't in this net; calls here: %s. Sending anyway in case a Pi bridge knows it.)\r\n", to, known);
+  return true;
+}
 
 static void runCommand(char* line) {
   char* cmd = strtok(line, " \t");
@@ -829,7 +875,8 @@ static void runCommand(char* line) {
     gps::printStatus(Serial);
   } else if (!strcasecmp(cmd, "text")) {
     s_mode = Mode::Text;
-    Serial.printf("Text mode. Messages go to all nodes in net %s (max %d chars); start with @CALL to address one node.\r\n"
+    Serial.printf("Text mode. Messages go to all nodes in net %s (max %d chars).\r\n"
+                  "To address one node, start with @ and its call sign, e.g. @W6MRR-2 hello\r\n"
                   "Each text is acknowledged; you see who heard it. Type exit to leave.\r\n",
                   g_settings.call, MSG_TEXT_MAX);
   } else if (!strcasecmp(cmd, "test")) {
@@ -951,8 +998,8 @@ static void handleLine() {
       } else {
         if (s_len > MSG_TEXT_MAX) Serial.printf("(cut to %d chars)\r\n", MSG_TEXT_MAX);
       }
-      if (!*why) {
-        s_line[MSG_TEXT_MAX < s_len ? MSG_TEXT_MAX : s_len] = 0;
+      if (!*why) s_line[MSG_TEXT_MAX < s_len ? MSG_TEXT_MAX : s_len] = 0;
+      if (!*why && checkDirected(s_line)) {
         const char* err;
         if (app::sendText(s_line, err)) Serial.printf("[me] %s\r\n", s_line);
         else Serial.printf("(not sent: %s)\r\n", err);
