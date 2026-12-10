@@ -19,6 +19,7 @@ reboot
 
 -- Talking --
 text                 text mode: up to 200 chars per line, @KD2ABC hello for one node; exit leaves
+set monitor on|off   also show @CALL texts addressed to other nodes [off]
 test on|off          ping in every own slot (hop on) or every interval (hop off)
 set retries <0-5>    resend an unacknowledged text up to n times [2]
 set voice on|off     PTT sends Codec2 voice [on]

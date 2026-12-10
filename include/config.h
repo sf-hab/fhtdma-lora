@@ -216,4 +216,4 @@
 #define PKT_PAYLOAD_MAX 51
 #define PKT_MAX_LEN    (PKT_HEADER_LEN + PKT_PAYLOAD_MAX)   // 57 bytes
 
-#define FW_VERSION     "0.27.1"
+#define FW_VERSION     "0.27.2"

@@ -33,6 +33,8 @@ static const int MAX_FRAGS = 5;    // MSG_TEXT_MAX / PKT_TEXT_MAX, rounded up
 // Returns false if the radio queue is full or MAX_PENDING texts are waiting.
 // tag != 0: report the outcome to the done hook (bridge) instead of only the terminal.
 bool send(const char* text, const char*& why, uint32_t tag = 0);
+// "@CALL ..." for another node (not us, not @ALL): hidden unless `set monitor on`.
+bool forSomeoneElse(const char* text);
 
 // Bridge hooks. Done: a tagged text finished (heard = acknowledgements; heardList =
 // comma-separated calls, or the addressee of a directed text). Proxy: also

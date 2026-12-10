@@ -97,6 +97,7 @@ static void help() {
       "                       GPS power save mode (not in time mode gps)\r\n"
       "  set freq <MHz>|hop   ham bands: TDMA on one channel (the home channel), no hopping; hop = back\r\n"
       "  set netmove on|off   fixed frequency: manager may move the net to a quieter channel (default on)\r\n"
+      "  set monitor on|off   also show @CALL texts addressed to other nodes (default off)\r\n"
       "  set bridge on|off    USB serial talks to a Pi bridge program ($FHB lines, no echo or prompt)\r\n"
       "  set lightsleep on|off with powersave: ESP32 light sleep in those slots (not in time mode gps;\r\n"
       "                       waits 2 min after boot or typing; USB terminal may drop, reboot to reach it)\r\n"
@@ -161,6 +162,7 @@ static void showSettings() {
   Serial.printf("  interval  %u ms\r\n", g_settings.testIntervalMs);
   Serial.printf("  time      %s\r\n", timeModeName(g_settings.timeMode));
   Serial.printf("  voice     %s, codec %u\r\n", g_settings.voiceOn ? "on" : "off", g_settings.voiceBitrate);
+  Serial.printf("  monitor   %s (texts addressed to other nodes)\r\n", g_settings.monitor ? "on" : "off");
   if (g_settings.posFixed)
     Serial.printf("  pos       fixed %.6f %.6f, %.0f m\r\n", g_settings.posLatE7 / 1e7, g_settings.posLonE7 / 1e7, g_settings.posAltCm / 100.0);
   else
@@ -366,6 +368,14 @@ static void cmdSet(char* key, char* val, bool extra) {
                     radio::channelMHz((uint8_t)ch), g_settings.netMove ? "on (set netmove off to stay put)" : "off");
     }
     rejoin = true;
+  } else if (!strcasecmp(key, "monitor")) {
+    if (!strcasecmp(val, "on")) g_settings.monitor = true;
+    else if (!strcasecmp(val, "off")) g_settings.monitor = false;
+    else {
+      Serial.print("usage: set monitor on|off\r\n");
+      return;
+    }
+    Serial.printf("Texts addressed to other nodes (@CALL): %s\r\n", g_settings.monitor ? "shown" : "hidden");
   } else if (!strcasecmp(key, "netmove")) {
     if (!strcasecmp(val, "on")) g_settings.netMove = true;
     else if (!strcasecmp(val, "off")) g_settings.netMove = false;

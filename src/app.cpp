@@ -99,7 +99,7 @@ static void onRx(const uint8_t* data, size_t len, const radio::RxInfo& info) {
       if (cnt > 1) net::noteMoreToSend(h.src, cnt - 1 - idx);
       char text[MSG_TEXT_MAX + 1];
       if (msg::onText(h.src, h.seq, h.flags, p, plen, text, sizeof(text))) {
-        terminal::printAsync("[%s] %s", net::nodeLabel(h.src), text);
+        if (g_settings.monitor || !msg::forSomeoneElse(text)) terminal::printAsync("[%s] %s", net::nodeLabel(h.src), text);
         bridge::onText(net::nodeLabel(h.src), h.seq, info.rssi, text);
       }
       break;

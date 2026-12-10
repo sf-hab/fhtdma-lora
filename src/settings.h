@@ -67,6 +67,7 @@ struct Settings {
   uint8_t hopBusyPct;       // a channel busy this % of quiet slots gets skipped
   bool fixedFreq;           // ham bands: TDMA on one channel (`set freq`), no hopping
   bool netMove;             // fixed frequency: the manager may move the net to a quieter channel
+  bool monitor;             // show @CALL texts addressed to other nodes too
 };
 
 extern Settings g_settings;

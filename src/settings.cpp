@@ -49,6 +49,7 @@ static void defaults() {
   g_settings.bridge = false;
   g_settings.fixedFreq = false;
   g_settings.netMove = true;
+  g_settings.monitor = false;
   g_settings.base70kHz = (uint32_t)(CH70_BASE_MHZ * 1000.0f + 0.5f);
   g_settings.narrowBw = false;
   g_settings.hopBusyPct = 20;
@@ -149,6 +150,7 @@ void settingsLoad() {
   g_settings.bridge = prefs.getBool("brg", g_settings.bridge);
   g_settings.fixedFreq = prefs.getBool("fixf", g_settings.fixedFreq);
   g_settings.netMove = prefs.getBool("nmove", g_settings.netMove);
+  g_settings.monitor = prefs.getBool("mon", g_settings.monitor);
   g_settings.base70kHz = prefs.getULong("b70", g_settings.base70kHz);
   if (g_settings.base70kHz < 420000 || g_settings.base70kHz > 448200) g_settings.base70kHz = (uint32_t)(CH70_BASE_MHZ * 1000.0f + 0.5f);
   g_settings.narrowBw = prefs.getBool("nbw", false) && g_settings.sf == 5;
@@ -229,6 +231,7 @@ void settingsSave() {
   prefs.putBool("brg", g_settings.bridge);
   prefs.putBool("fixf", g_settings.fixedFreq);
   prefs.putBool("nmove", g_settings.netMove);
+  prefs.putBool("mon", g_settings.monitor);
   prefs.putULong("b70", g_settings.base70kHz);
   prefs.putBool("nbw", g_settings.narrowBw);
   prefs.putUChar("hopbusy", g_settings.hopBusyPct);

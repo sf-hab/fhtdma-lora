@@ -231,6 +231,11 @@ static void queueAck(uint8_t src, uint16_t seq) {
 
 static bool callIsMe(const char* to) { return strcasecmp(to, g_settings.name) == 0; }
 
+bool forSomeoneElse(const char* text) {
+  char to[9];
+  return parseTo(text, to, sizeof(to)) && !callIsMe(to) && strcasecmp(to, "ALL") != 0;
+}
+
 // Long texts being put back together.
 struct Partial {
   bool used;

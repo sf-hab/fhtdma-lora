@@ -2,7 +2,7 @@
 
 Firmware for a frequency-hopped TDMA LoRa network: US 902-928 MHz under FCC Part 15.247,
 or the 33 cm and 70 cm amateur bands under Part 97. Time comes from GPS (PPS) or, on a
-bench, from one board acting as time master. Current version: **0.27.1**.
+bench, from one board acting as time master. Current version: **0.27.2**.
 
 | Board | Radio | PlatformIO env |
 |-------|-------|----------------|

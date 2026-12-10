@@ -119,8 +119,9 @@ own slot, and after about two frames the terminal shows who heard it:
 ```
 
 Start a line with `@` and the node's call sign to address one node, for example
-`@KD2ABC meet at 5` (the call sign itself, not the word CALL). Everyone still sees it, but
-only KD2ABC acknowledges it. The node won't send to its own call, or to the literal word
+`@KD2ABC meet at 5` (the call sign itself, not the word CALL). Only KD2ABC shows it and
+acknowledges it. The other nodes receive it too (it's radio, and nothing is encrypted) but
+don't print it; `set monitor on` shows them texts addressed to other nodes as well. The node won't send to its own call, or to the literal word
 CALL, and lists the calls in the net instead. A call that isn't in the net gets a note but
 still goes out, since a Pi bridge may know it on another net:
 
