@@ -18,6 +18,7 @@
 #include "radio.h"
 #include "settings.h"
 #include "terminal.h"
+#include "survey.h"
 #include "timebase.h"
 #include "wdt.h"
 
@@ -87,6 +88,7 @@ void loop() {
   bridge::loop();
   apc::loop();
   terminal::loop();
+  survey::loop();
   display::loop();
   audio::loop();
   voice::loop();

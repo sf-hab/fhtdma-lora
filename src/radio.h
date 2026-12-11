@@ -84,4 +84,26 @@ void resetChannelStats();
 void resetChannelStat(uint8_t ch);
 const Counters& counters();
 
+// Drive survey (`survey on`): the radio leaves the TDMA schedule, sends
+// nothing, and sweeps every channel of the band, plus out-of-band probes on
+// the 915 / 33 cm bands (cell 850 downlink, paging 929-932). Each dwell is
+// about 10 ms: 16 instantaneous RSSI readings. Levels in tenths of a dBm.
+struct SweepStat {
+  uint32_t samples;  // RSSI readings
+  uint32_t busy;     // of those: above the busy threshold
+  int64_t sum;       // for the average
+  int32_t floor;     // lowest dwell median: the quiet noise floor
+  int32_t peak;      // highest reading
+};
+static const int SURVEY_PROBES = 6;   // 3 in the cell 850 downlink, then 3 paging
+static const int SURVEY_MAX = 127 + SURVEY_PROBES;
+float surveyProbeMHz(int i);
+int surveyChannels();                 // band channels swept (127, or 10 on 70 cm)
+int surveyProbes();                   // probes swept (0 on 70 cm)
+void setSurvey(bool on);
+bool surveyRunning();                 // radio is sweeping now
+// Copy what was measured since the last call into out (SURVEY_MAX entries:
+// channels, then probes) and start over. Returns the sweeps completed.
+uint32_t takeSurvey(SweepStat* out);
+
 }  // namespace radio

@@ -175,7 +175,8 @@ Listen before talk: about 1.5 ms into each slot it may send in, a node reads the
 once more. If it is above `set lbt` (default -90 dBm), it stays quiet and keeps the packet
 for its next slot (`scan` and `stats` count these). The manager's beacon, bench sync beacons,
 voice and station ID are sent regardless, so the net's timing doesn't depend on a quiet band.
-`set lbt off` disables it, `set survey off` stops the measuring.
+`set lbt off` disables it, `set survey off` stops the measuring. To map where a band is busy
+while driving around, see the drive survey in [noise-survey.md](noise-survey.md).
 
 ### Adaptive hop set (managed nets)
 

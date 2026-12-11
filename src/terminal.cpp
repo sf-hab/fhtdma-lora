@@ -10,6 +10,7 @@
 #include "radio.h"
 #include "settings.h"
 #include "pos.h"
+#include "survey.h"
 #include <math.h>
 #include "timebase.h"
 #include <stdarg.h>
@@ -61,6 +62,8 @@ static void help() {
       "  who                  nodes on the net: call, address, slot, last heard, distance\r\n"
       "  pos                  my position and every position report heard (distance, bearing)\r\n"
       "  scan [all|reset]     idle-time channel survey: busy channels, other LoRa nets\r\n"
+      "  survey on [s] [chan] drive survey: noise on every channel + GPS position as CSV (stops TX)\r\n"
+      "  survey off           end the drive survey, back on the net\r\n"
       "  audio                mic level, PTT and audio test status\r\n"
       "  audio loop on|off|ptt|codec  mic to speaker: always, off, while PTT held, or through Codec2\r\n"
       "  audio tone on|off    1 kHz test tone on the audio output\r\n"
@@ -792,6 +795,7 @@ static void pinScan() {
 }
 
 static void printScan(bool all);
+static void cmdSurvey(const char* a1, const char* a2, const char* a3);
 
 // Text mode, "@CALL text": catch a target that can't work before sending. Returns
 // false (and says why) to refuse; an unknown call only gets a note, since a Pi bridge
@@ -859,6 +863,8 @@ static void runCommand(char* line) {
     } else {
       printScan(a1 && !strcasecmp(a1, "all"));
     }
+  } else if (!strcasecmp(cmd, "survey")) {
+    cmdSurvey(a1, a2, a3);
   } else if (!strcasecmp(cmd, "set") && a1 && !strcasecmp(a1, "pos")) {
     if (a2 && !strcasecmp(a2, "gps") && !a3) {
       g_settings.posFixed = false;
@@ -928,6 +934,40 @@ static bool isExitWord(const char* s) {
   for (const char* w : words)
     if (!strcasecmp(s, w)) return true;
   return false;
+}
+
+// `survey on [seconds] [chan]` / `survey off`: the drive survey (survey.cpp).
+static void cmdSurvey(const char* a1, const char* a2, const char* a3) {
+  if (!a1) {
+    survey::printStatus(Serial);
+    return;
+  }
+  if (!strcasecmp(a1, "off") || !strcasecmp(a1, "stop")) {
+    if (!survey::active()) Serial.print("Drive survey is off.\r\n");
+    survey::stop();
+    return;
+  }
+  if (strcasecmp(a1, "on") && strcasecmp(a1, "start")) {
+    Serial.print("usage: survey on [seconds] [chan]  |  survey off\r\n");
+    return;
+  }
+  uint32_t secs = 5;
+  bool chan = false;
+  const char* args[2] = {a2, a3};
+  for (const char* a : args) {
+    if (!a) continue;
+    if (!strcasecmp(a, "chan") || !strcasecmp(a, "all")) {
+      chan = true;
+    } else {
+      long v = atol(a);
+      if (v < 2 || v > 3600) {
+        Serial.print("usage: survey on [seconds 2-3600, default 5] [chan]\r\n");
+        return;
+      }
+      secs = (uint32_t)v;
+    }
+  }
+  survey::start(secs, chan);
 }
 
 // `scan`: what the idle-time survey has seen on each channel.

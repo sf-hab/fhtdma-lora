@@ -14,6 +14,8 @@ stats [reset]        per-node packet counts, loss, RSSI, time error; packets by 
 gps                  GPS time, fix, satellites, PPS
 pos                  my position and every position report heard
 scan [all|reset]     channel survey: busy channels, other LoRa nets, hop set, blocks
+survey on [s] [chan] drive survey: noise on every channel + GPS position as CSV, no TX [5 s]
+survey off           end the drive survey (docs/noise-survey.md)
 pinscan              find which GPIO a signal (e.g. GPS TX) is wired to
 reboot
 

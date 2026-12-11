@@ -236,9 +236,12 @@ static void startTx(TxItem& it) {
   }
 }
 
+static volatile bool s_inSurvey = false;
+
 static void handleIrq() {
   if (!s_irq) return;
   s_irq = false;
+  if (s_inSurvey && s_state == State::Rx) return;  // drive survey: packets on the way are ignored
   int64_t t = s_irqLocalUs;
   if (s_state == State::Tx) {
     s_radio.finishTransmit();
@@ -607,12 +610,152 @@ static void runSlotted() {
   waitUntil(timebase::localUs() + (nextNet - timebase::nowUs()));
 }
 
+// ---------------------------------------------------------------------------
+// Drive survey (survey.cpp prints it)
+
+static volatile bool s_surveyWanted = false;
+static portMUX_TYPE s_dsMux = portMUX_INITIALIZER_UNLOCKED;
+static SweepStat s_ds[SURVEY_MAX];
+static uint32_t s_dsSweeps = 0;
+static int s_dsIdx = 0;
+static const float PROBE_MHZ[SURVEY_PROBES] = {871.5f, 881.5f, 891.5f, 929.6f, 930.6f, 931.6f};
+static const int DS_SAMPLES = 16;
+
+float surveyProbeMHz(int i) { return (i >= 0 && i < SURVEY_PROBES) ? PROBE_MHZ[i] : 0.0f; }
+int surveyChannels() { return fixedChannelCount(); }
+int surveyProbes() { return g_settings.band == Band::Ham70 ? 0 : SURVEY_PROBES; }
+void setSurvey(bool on) {
+  s_surveyWanted = on;
+  if (s_task) xTaskNotifyGive(s_task);
+}
+bool surveyRunning() { return s_inSurvey; }
+
+uint32_t takeSurvey(SweepStat* out) {
+  portENTER_CRITICAL(&s_dsMux);
+  memcpy(out, s_ds, sizeof(s_ds));
+  memset(s_ds, 0, sizeof(s_ds));
+  uint32_t n = s_dsSweeps;
+  s_dsSweeps = 0;
+  portEXIT_CRITICAL(&s_dsMux);
+  return n;
+}
+
+static void waitTxDone(uint32_t ms) {
+  int64_t until = timebase::localUs() + (int64_t)ms * 1000;
+  while (s_state == State::Tx && timebase::localUs() < until) {
+    ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(5));
+    handleIrq();
+  }
+}
+
+static void enterSurvey() {
+  waitTxDone(300);  // let a packet on the air finish
+  if (s_state == State::Tx) {
+    s_radio.standby();
+    s_state = State::Idle;
+    digitalWrite(PIN_LED, LED_OFF);
+  }
+  xQueueReset(s_txQueue);
+  s_hopping = false;
+  s_curSlot = -1;
+  surveyCommit();  // drop the idle-time survey's unfinished slot
+  // Part 97: the survey sends nothing, so give the end-of-traffic ID now.
+  if (bandIsHam(g_settings.band) && s_txSinceId && myCallIsSet()) {
+    if (g_settings.stationId != StationId::Lora) {
+      sendRfId();
+    } else {
+      TxItem it;
+      int stamp = -1;
+      SlotFiller f = s_filler;
+      size_t n = f ? f(SlotKind::Id, -1, it.buf, sizeof(it.buf), stamp) : 0;
+      if (n) {
+        it.len = (uint8_t)n;
+        it.stampOffset = (int8_t)stamp;
+        tune(g_settings.channel);
+        startRx();
+        startTx(it);
+        waitTxDone(1000);
+      }
+    }
+  }
+  portENTER_CRITICAL(&s_dsMux);
+  memset(s_ds, 0, sizeof(s_ds));
+  s_dsSweeps = 0;
+  portEXIT_CRITICAL(&s_dsMux);
+  s_dsIdx = 0;
+  s_inSurvey = true;
+}
+
+static void leaveSurvey() {
+  s_inSurvey = false;
+  s_irq = false;
+  tune(g_settings.channel);  // back to the fixed channel; the slot schedule retunes from there
+  startRx();
+}
+
+// One dwell: tune, let the receiver settle 1 ms, 16 readings 0.5 ms apart.
+static void surveyDwell() {
+  int nch = surveyChannels(), nall = nch + surveyProbes();
+  if (s_dsIdx >= nall) s_dsIdx = 0;
+  int idx = s_dsIdx;
+  float mhz = idx < nch ? channelMHz((uint8_t)idx) : PROBE_MHZ[idx - nch];
+#ifdef RADIO_SX1262
+  s_radio.setFrequency(mhz, true);
+#else
+  s_radio.setFrequency(mhz);
+#endif
+  s_curChannel = idx < nch ? (uint8_t)idx : g_settings.channel;
+  startRx();
+  int32_t r[DS_SAMPLES];
+  int64_t t0 = esp_timer_get_time() + 1000;
+  for (int i = 0; i < DS_SAMPLES; i++) {
+    while (esp_timer_get_time() < t0 + 500LL * i) {
+    }
+    r[i] = (int32_t)lroundf(instRssi() * 10.0f);
+  }
+  s_irq = false;  // a packet heard meanwhile is not wanted
+  int32_t thr = (int32_t)lroundf(surveyThreshold() * 10.0f);
+  int64_t sum = 0;
+  uint32_t busy = 0;
+  int32_t peak = r[0];
+  for (int i = 0; i < DS_SAMPLES; i++) {
+    sum += r[i];
+    if (r[i] > thr) busy++;
+    if (r[i] > peak) peak = r[i];
+  }
+  for (int i = 1; i < DS_SAMPLES; i++)  // sort for the median
+    for (int j = i; j > 0 && r[j] < r[j - 1]; j--) {
+      int32_t t = r[j]; r[j] = r[j - 1]; r[j - 1] = t;
+    }
+  int32_t med = (r[DS_SAMPLES / 2 - 1] + r[DS_SAMPLES / 2]) / 2;
+  portENTER_CRITICAL(&s_dsMux);
+  SweepStat& s = s_ds[idx < nch ? idx : 127 + (idx - nch)];
+  if (s.samples == 0 || med < s.floor) s.floor = med;
+  if (s.samples == 0 || peak > s.peak) s.peak = peak;
+  s.samples += DS_SAMPLES;
+  s.busy += busy;
+  s.sum += sum;
+  if (idx == nall - 1) s_dsSweeps++;
+  portEXIT_CRITICAL(&s_dsMux);
+  s_dsIdx = idx + 1;
+  vTaskDelay(1);  // let core 0's idle task run between dwells
+}
+
 static void radioTask(void*) {
   esp_task_wdt_add(nullptr);  // reset below every pass; the longest wait is one slot
   for (;;) {
     esp_task_wdt_reset();
     handleIrq();
     applyPending();
+    if (s_surveyWanted || s_inSurvey) {
+      if (!s_surveyWanted) {
+        leaveSurvey();
+      } else {
+        if (!s_inSurvey) enterSurvey();
+        surveyDwell();
+        continue;
+      }
+    }
     bool slotted = g_settings.hop && timebase::synced() && g_settings.timeMode != TimeMode::Local;
     if (slotted) runSlotted();
     else runUnslotted();
