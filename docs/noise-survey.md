@@ -72,6 +72,8 @@ busy_pct`; the out-of-band probes come last, each with its own frequency.
 
 ## Saving the log
 
+- **Phone page** (https://dcmk1mr2.github.io/fhtdma-web/): Commands > Survey starts and
+  stops it and keeps the screen on; Log > Survey CSV saves just the CSV rows, ready to open.
 - **PuTTY:** before opening the session, Session > Logging > "Printable output", pick a file
   name ending in .csv. Type `survey on`, drive, type `survey off`, close.
 - **PlatformIO monitor:** `pio device monitor --filter log2file` writes a log file in the
