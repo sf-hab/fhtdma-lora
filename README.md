@@ -31,6 +31,7 @@ Design doc: https://claude.ai/artifact/E8x5DL42hH3cXBXfDEWVhU
 | [Amateur bands (Part 97)](docs/part97.md) | 33 cm and 70 cm, station ID, orthogonal nets, capacity |
 | [Terminal commands](docs/commands.md) | Every command, grouped |
 | [Bench test and GPS time](docs/bench-test.md) | Testing without GPS, how GPS time works |
+| [Phone terminal](docs/phone.md) | Run a node from Chrome on an Android phone over USB: buttons, node list, texts, saved log |
 | [Pi bridge](https://github.com/dcmk1mr2/fhtdma-pi) (separate repo) | Raspberry Pi at a high site joining nets: `@CALL` and `@ALL` across nets, Pi-to-Pi over Ethernet |
 
 ## Quick start
@@ -190,6 +191,7 @@ On Windows the boards need the CP210x USB driver.
 
 ```
 docs/              user documentation (wiring, using the net, boards, Part 97, commands, ...)
+web/phone.html     phone terminal page (WebUSB / Web Serial), see docs/phone.md
 pi/README.md       pointer: the Pi bridge software is in github.com/dcmk1mr2/fhtdma-pi
 include/config.h   pins, radio parameters, channel plan
 src/main.cpp       setup and main loop

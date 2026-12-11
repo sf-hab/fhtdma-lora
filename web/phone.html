@@ -1,0 +1,592 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FH-TDMA phone terminal</title>
+<meta name="claude:search" content="A phone terminal for an FH-TDMA LoRa node connected by USB cable. Big buttons run common node commands, a node list is parsed from who, texts and @CALL direct texts are sent from a composer, and a narrow scrolling log can be saved. Like a serial terminal app laid out for a phone.">
+<meta name="theme-color" content="#e4002b">
+<style>
+/* VOICE: a bench tool, plain and quick to hit with a thumb
+   IDEA: the front panel of a handheld radio: one status line, big keys, a narrow paper log
+   PICTURE: the working panel itself, node list and texts first
+   COLOUR and TYPE: white, black, signal red, one grey; night #0e0e0e. Archivo + monospace log
+   LAYOUT: one column up to 640px, sticky status bar on top, four tabs along the bottom */
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0e0e0e);--ink:light-dark(#111,#eee);--mute:light-dark(#6b6b6b,#9a9a9a);--line:light-dark(#d9d9d9,#2c2c2c);--card:light-dark(#f4f4f4,#181818);--red:#e4002b;--ok:light-dark(#0a7a3d,#3ccf7a)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 Archivo,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow-x:clip}
+.app{max-width:640px;margin:0 auto;min-height:100%;display:flex;flex-direction:column;border-inline:1px solid var(--line)}
+header{position:sticky;top:0;z-index:5;background:var(--bg);border-top:6px solid var(--red);border-bottom:1px solid var(--line);padding:10px 12px;display:flex;gap:10px;align-items:center}
+header h1{font-size:17px;margin:0;font-weight:800;line-height:1.1}
+#stat{font-size:13px;color:var(--mute);display:flex;align-items:center;gap:6px}
+.dot{width:10px;height:10px;border-radius:50%;background:var(--mute);flex:none}
+.on .dot{background:var(--ok)}.txm .dot{background:var(--red)}
+.grow{flex:1}
+button,select,input{font:inherit;color:inherit}
+button{min-height:44px;padding:0 14px;border:2px solid var(--ink);background:var(--bg);border-radius:6px;font-weight:700;cursor:pointer}
+button.pri{background:var(--red);border-color:var(--red);color:#fff}
+button.sm{min-height:36px;font-size:14px;padding:0 10px}
+button:disabled{opacity:.4}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+input,select{min-height:44px;font-size:16px;border:2px solid var(--line);border-radius:6px;background:var(--bg);padding:0 10px}
+main{flex:1;padding:12px 12px 90px}
+section{display:none}section.cur{display:block}
+h2{font-size:20px;margin:4px 0 10px;font-weight:800;display:flex;align-items:center;gap:8px}
+h2 .grow+button{font-size:14px}
+.hint{color:var(--mute);font-size:14px;margin:6px 0}
+nav{position:fixed;bottom:0;left:0;right:0;z-index:5;background:var(--bg);border-top:1px solid var(--line);display:flex;justify-content:center}
+nav div{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));width:100%;max-width:640px}
+nav button{border:0;border-radius:0;min-height:58px;font-size:15px;background:none;border-top:4px solid transparent}
+nav button[aria-selected=true]{border-top-color:var(--red)}
+nav b{display:inline-block;min-width:20px;padding:0 5px;border-radius:10px;background:var(--red);color:#fff;font-size:12px;margin-left:4px}
+nav b:empty{display:none}
+/* nodes */
+table{width:100%;border-collapse:collapse;font-size:15px}
+th{text-align:left;font-size:12px;color:var(--mute);font-weight:600;border-bottom:2px solid var(--ink);padding:4px 6px}
+td{border-bottom:1px solid var(--line);padding:9px 6px;vertical-align:top}
+td.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+tr.me td:first-child::after{content:" (me)";color:var(--mute);font-weight:400;font-size:13px}
+tbody tr{cursor:pointer}
+td:first-child{font-weight:700}
+.role{font-size:12px;color:var(--mute)}
+.gps{display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px 12px;background:var(--card);padding:10px 12px;border-radius:6px;font-size:15px;margin-top:14px}
+.gps dt{color:var(--mute)}.gps dd{margin:0;overflow-wrap:anywhere}
+/* texts */
+#msgs{display:flex;flex-direction:column;gap:8px;min-height:120px;margin-bottom:12px}
+.msg{max-width:88%;padding:8px 11px;border-radius:10px;background:var(--card);overflow-wrap:anywhere}
+.msg.mine{align-self:flex-end;background:light-dark(#111,#eee);color:light-dark(#fff,#111)}
+.msg .who{font-size:13px;font-weight:700;display:block}
+.msg .meta{font-size:12px;opacity:.75;display:block;margin-top:2px}
+.msg.dm .who::after{content:" direct";color:var(--red);font-weight:600}
+.compose{position:sticky;bottom:66px;background:var(--bg);padding:8px 0 4px;border-top:1px solid var(--line)}
+.row{display:flex;gap:8px;align-items:center}
+.row input{flex:1}
+#cnt{font-size:12px;color:var(--mute);text-align:right}
+/* commands */
+.keys{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.keys button{min-height:58px;font-size:16px}
+.keys button small{display:block;font-weight:400;font-size:11px;color:var(--mute)}
+.keys button.act{background:var(--ink);color:var(--bg)}
+.keys button.act small{color:inherit;opacity:.7}
+.lab{font-size:13px;font-weight:700;color:var(--mute);margin:16px 0 6px}
+#out{background:var(--card);border-radius:6px;padding:8px;min-height:60px;max-height:50vh;overflow:auto}
+pre{margin:0;font:12.5px/1.35 ui-monospace,"Cascadia Mono",Menlo,Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+/* log */
+#log{height:calc(100vh - 230px);min-height:240px;overflow:auto;border:1px solid var(--line);border-radius:6px;padding:6px 8px}
+#log .e{color:var(--red);font-weight:700}#log .t{color:var(--mute)}#log .x{color:var(--mute);font-style:italic}
+.tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:8px}
+label.ck{display:flex;align-items:center;gap:6px;font-size:14px;min-height:36px}
+label.ck input{min-height:0;width:20px;height:20px}
+#err{display:none;background:var(--red);color:#fff;padding:10px 12px;font-size:14px}
+#err.show{display:block}
+#err a{color:#fff}
+.conn{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}
+dialog{border:2px solid var(--ink);border-radius:8px;background:var(--bg);color:var(--ink);max-width:340px}
+dialog .row{flex-direction:column;align-items:stretch}
+dialog::backdrop{background:#0008}
+</style>
+</head>
+<body>
+<div class="app">
+<header>
+  <div class="grow">
+    <h1>FH-TDMA node</h1>
+    <div id="stat"><span class="dot"></span><span id="statT">Not connected</span></div>
+  </div>
+  <button id="bConn" class="pri">Connect</button>
+</header>
+<div id="err"></div>
+<main>
+  <section id="t-texts" class="cur">
+    <h2>Texts</h2>
+    <div id="msgs"><p class="hint" id="noMsg">Texts heard on the net and the ones you send show here. Tap a node on the Nodes tab to write to it directly.</p></div>
+    <div class="compose">
+      <div class="row">
+        <select id="to" aria-label="Send to"><option value="">All</option></select>
+        <input id="txt" maxlength="200" placeholder="Text to the net" autocomplete="off" enterkeyhint="send">
+        <button id="bSend" class="pri">Send</button>
+      </div>
+      <div id="cnt">0/200</div>
+    </div>
+  </section>
+
+  <section id="t-nodes">
+    <h2>Nodes <span class="grow"></span><button id="bWho" class="sm">Refresh</button></h2>
+    <label class="ck"><input type="checkbox" id="autoWho"> Refresh every 30 s</label>
+    <table><thead><tr><th>Call</th><th class="n">Slot</th><th class="n">Heard</th><th>Dist</th></tr></thead><tbody id="nodes"></tbody></table>
+    <p class="hint" id="noNodes">No list yet. Connect, then tap Refresh.</p>
+    <h2 style="margin-top:20px">GPS <span class="grow"></span><button id="bGps" class="sm">Refresh</button></h2>
+    <dl class="gps" id="gps"><dt>Fix</dt><dd>not read yet</dd></dl>
+  </section>
+
+  <section id="t-cmd">
+    <h2>Commands</h2>
+    <div class="keys">
+      <button data-c="who">Who<small>nodes</small></button>
+      <button data-c="gps">GPS<small>time, fix</small></button>
+      <button data-c="status">Status<small>net, radio</small></button>
+      <button data-c="pos">Pos<small>positions</small></button>
+      <button data-c="stats">Stats<small>loss, RSSI</small></button>
+      <button data-c="scan">Scan<small>channels</small></button>
+      <button data-c="set">Settings<small>set</small></button>
+      <button data-c="audio">Audio<small>mic, PTT</small></button>
+      <button data-c="help">Help<small>commands</small></button>
+    </div>
+    <div class="lab">Modes</div>
+    <div class="keys">
+      <button id="kText">Text mode<small id="kTextS">off</small></button>
+      <button id="kTest">Test<small id="kTestS">on/off</small></button>
+      <button id="kMon">Monitor<small id="kMonS">on/off</small></button>
+      <button data-c="stats reset">Stats<small>reset</small></button>
+      <button data-c="scan all">Scan<small>all channels</small></button>
+      <button id="kBoot">Reboot<small>restart board</small></button>
+    </div>
+    <div class="lab">Any command</div>
+    <div class="row"><input id="raw" placeholder="e.g. set power 10" autocomplete="off" autocapitalize="none" enterkeyhint="send"><button id="bRaw">Run</button></div>
+    <div class="lab">Output</div>
+    <div id="out"><pre id="outP" class="hint">The reply to the last command shows here.</pre></div>
+  </section>
+
+  <section id="t-log">
+    <h2>Log</h2>
+    <div class="tools">
+      <button id="bSave" class="sm">Save</button>
+      <button id="bCopy" class="sm">Copy</button>
+      <button id="bClear" class="sm">Clear</button>
+      <label class="ck"><input type="checkbox" id="follow" checked> Follow</label>
+      <label class="ck"><input type="checkbox" id="stamp" checked> Times</label>
+      <label class="ck"><input type="checkbox" id="wake"> Screen on</label>
+    </div>
+    <div id="log"><pre id="logP"></pre></div>
+  </section>
+</main>
+<nav><div role="tablist">
+  <button role="tab" data-t="texts" aria-selected="true">Texts<b id="nNew"></b></button>
+  <button role="tab" data-t="nodes" aria-selected="false">Nodes</button>
+  <button role="tab" data-t="cmd" aria-selected="false">Commands</button>
+  <button role="tab" data-t="log" aria-selected="false">Log</button>
+</div></nav>
+</div>
+
+<dialog id="dlg"><p id="dlgT"></p><div class="row" id="dlgB"></div></dialog>
+
+<script>
+{
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const BAUD = 115200;
+const enc = new TextEncoder();
+
+/* ---------- small dialog (alert/confirm are not used) ---------- */
+function ask(text, buttons, pri) {
+  return new Promise(res => {
+    $('dlgT').textContent = text;
+    $('dlgB').innerHTML = buttons.map((b, i) => `<button class="${i === pri ? 'pri' : ''}" data-i="${i}">${esc(b)}</button>`).join('');
+    $('dlgB').onclick = e => { const i = e.target.dataset.i; if (i != null) { $('dlg').close(); res(+i); } };
+    $('dlg').showModal();
+  });
+}
+function showErr(html) { $('err').innerHTML = html; $('err').classList.toggle('show', !!html); }
+
+/* ---------- transports ---------- */
+// Web Serial: desktop Chrome/Edge, and Android Chrome where the phone exposes USB serial ports.
+class SerialLink {
+  constructor(port) { this.port = port; this.name = 'Web Serial'; }
+  async open(onData) {
+    await this.port.open({ baudRate: BAUD });
+    try { await this.port.setSignals({ dataTerminalReady: false, requestToSend: false }); } catch (e) {}
+    this.alive = true;
+    (async () => {
+      while (this.alive && this.port.readable) {
+        this.reader = this.port.readable.getReader();
+        try { for (;;) { const { value, done } = await this.reader.read(); if (done) break; onData(value); } }
+        catch (e) { if (this.alive) this.onLost && this.onLost(e); this.alive = false; }
+        finally { this.reader.releaseLock(); }
+      }
+    })();
+  }
+  async write(bytes) { const w = this.port.writable.getWriter(); try { await w.write(bytes); } finally { w.releaseLock(); } }
+  async close() { this.alive = false; try { await this.reader?.cancel(); } catch (e) {} try { await this.port.close(); } catch (e) {} }
+}
+
+// WebUSB with small drivers for the USB-serial chips on these boards:
+// CP210x (Heltec V3, many LilyGO), CH340 (older boards), CDC-ACM (CH9102, ESP32-S3 native USB, XIAO).
+const USB_FILTERS = [{ vendorId: 0x10c4 }, { vendorId: 0x1a86 }, { vendorId: 0x303a }, { classCode: 2 }];
+class UsbLink {
+  constructor(dev) { this.dev = dev; this.name = 'USB'; }
+  async open(onData) {
+    const d = this.dev;
+    await d.open();
+    if (!d.configuration) await d.selectConfiguration(1);
+    const ifs = d.configuration.interfaces;
+    const bulk = i => { const a = i.alternates[0]; return { inp: a.endpoints.find(e => e.type === 'bulk' && e.direction === 'in'), out: a.endpoints.find(e => e.type === 'bulk' && e.direction === 'out') }; };
+    const cls = i => i.alternates[0].interfaceClass;
+    const ctl = (dir, o, data) => dir === 'out' ? d.controlTransferOut(o, data) : d.controlTransferIn(o, data);
+    let dataIf;
+    if (d.vendorId === 0x10c4) {                       // CP210x
+      this.name = 'CP210x';
+      dataIf = ifs[0];
+      await d.claimInterface(dataIf.interfaceNumber);
+      const v = (request, value, data) => ctl('out', { requestType: 'vendor', recipient: 'interface', request, value, index: dataIf.interfaceNumber }, data);
+      await v(0x00, 0x0001);                          // IFC_ENABLE
+      const b = new DataView(new ArrayBuffer(4)); b.setUint32(0, BAUD, true);
+      await v(0x1e, 0, b.buffer);                     // SET_BAUDRATE
+      await v(0x03, 0x0800);                          // SET_LINE_CTL 8N1
+      await v(0x07, 0x0300);                          // SET_MHS: DTR and RTS off (no reset)
+    } else if (d.vendorId === 0x1a86 && !ifs.some(i => cls(i) === 0x0a)) {   // CH340/CH341
+      this.name = 'CH340';
+      dataIf = ifs[0];
+      await d.claimInterface(dataIf.interfaceNumber);
+      const o = (request, value, index) => ctl('out', { requestType: 'vendor', recipient: 'device', request, value, index });
+      const i = (request, value) => ctl('in', { requestType: 'vendor', recipient: 'device', request, value, index: 0 }, 2);
+      const baud = async () => { let f = Math.floor(1532620800 / BAUD), dv = 3; while (f > 0xfff0 && dv > 0) { f >>= 3; dv--; } f = 0x10000 - f; dv |= 0x80; await o(0x9a, 0x1312, (f & 0xff00) | dv); await o(0x9a, 0x0f2c, f & 0xff); };
+      await i(0x5f, 0); await o(0xa1, 0, 0); await baud();
+      await i(0x95, 0x2518); await o(0x9a, 0x2518, 0xc3);
+      await i(0x95, 0x0706); await o(0xa1, 0x501f, 0xd90a); await baud();
+      await o(0xa4, 0xffff, 0);                       // DTR and RTS off
+      await o(0x9a, 0x2518, 0xc3);
+    } else {                                          // CDC-ACM
+      this.name = 'CDC';
+      const comm = ifs.find(i => cls(i) === 0x02);
+      dataIf = ifs.find(i => cls(i) === 0x0a) || ifs.find(i => bulk(i).inp && bulk(i).out);
+      if (!dataIf) throw new Error('No serial data interface on this USB device');
+      if (comm) await d.claimInterface(comm.interfaceNumber);
+      await d.claimInterface(dataIf.interfaceNumber);
+      if (comm) {
+        const c = (request, value, data) => ctl('out', { requestType: 'class', recipient: 'interface', request, value, index: comm.interfaceNumber }, data);
+        const lc = new DataView(new ArrayBuffer(7)); lc.setUint32(0, BAUD, true); lc.setUint8(6, 8);
+        await c(0x20, 0, lc.buffer);                  // SET_LINE_CODING 115200 8N1
+        await c(0x22, 0x0001);                        // DTR on, RTS off: host present, no reset
+      }
+    }
+    const ep = bulk(dataIf);
+    if (!ep.inp || !ep.out) throw new Error('No bulk endpoints');
+    this.epIn = ep.inp.endpointNumber; this.epOut = ep.out.endpointNumber;
+    const size = ep.inp.packetSize || 64;
+    this.alive = true;
+    (async () => {
+      while (this.alive) {
+        try {
+          const r = await d.transferIn(this.epIn, size * 4);
+          if (r.data && r.data.byteLength) onData(new Uint8Array(r.data.buffer, r.data.byteOffset, r.data.byteLength));
+        } catch (e) { if (this.alive) { this.alive = false; this.onLost && this.onLost(e); } }
+      }
+    })();
+  }
+  async write(bytes) { await this.dev.transferOut(this.epOut, bytes); }
+  async close() { this.alive = false; try { await this.dev.close(); } catch (e) {} }
+}
+
+// Demo: a pretend node so the page can be tried without a board.
+class DemoLink {
+  constructor() { this.name = 'demo'; this.mode = 'cmd'; }
+  async open(onData) {
+    this.emit = s => onData(enc.encode(s));
+    this.emit('\r\nFH-TDMA LoRa node demo, net W6NET, W6MRR (ID 1). Type help.\r\n> ');
+    this.timer = setInterval(() => this.async(['[KD2ABC] signal check from the ridge', '* KJ7XYZ joined as KJ7XYZ', '[KJ7XYZ] @W6MRR are you on frequency?'][Math.random() * 3 | 0]), 9000);
+  }
+  async(line) { this.emit('\r\x1b[K' + line + '\r\n' + (this.mode === 'text' ? 'text> ' : '> ')); }
+  async write(bytes) {
+    const s = new TextDecoder().decode(bytes);
+    for (const raw of s.split('\r')) {
+      if (raw === '\x03') { this.mode = 'cmd'; this.emit('\r\nBack to command mode.\r\n> '); continue; }
+      if (raw === '' ) continue;
+      const l = raw.trim();
+      this.emit(l + '\r\n');
+      let out = '';
+      if (this.mode === 'text') {
+        if (/^(exit|quit|\/exit|\/quit|\/q)$/i.test(l)) { this.mode = 'cmd'; out = 'Back to command mode.\r\n'; }
+        else { out = `[me] ${l}\r\n`; const short = l.slice(0, 15) + (l.length >= 16 ? '...' : ''); setTimeout(() => this.async(l.startsWith('@') ? `[delivered to ${l.slice(1).split(' ')[0]}] "${short}"` : `[heard by 2: KD2ABC, KJ7XYZ] "${short}"`), 1500); }
+      } else if (l === 'who') out = 'name      addr  slot  role      heard(s ago)  ID        distance\r\nW6MRR        1     1  manager              0  1A2B3C4D  (me)\r\nKD2ABC       2     2  deputy1              3  5E6F7A8B  1.2 km\r\nKJ7XYZ       3     3                        11  9C0D1E2F  \r\n';
+      else if (l === 'gps') out = 'GPS bytes rx: 52311  sentences ok: 803  checksum fail: 0\r\nUTC:  2026-12-11 01:02:03\r\nFix:  yes  lat 37.123456  lon -122.123456  alt 41.0 m\r\nSats: 9  HDOP: 0.9\r\nPPS:  412 pulses, last 220 ms ago\r\n';
+      else if (l === 'text') { this.mode = 'text'; out = 'Text mode. Messages go to all nodes in net W6NET (max 200 chars).\r\nTo address one node, start with @ and its call sign, e.g. @W6MRR-2 hello\r\nEach text is acknowledged; you see who heard it. Type exit to leave.\r\n'; }
+      else if (/^set monitor (on|off)$/.test(l)) out = `Texts addressed to other nodes (@CALL): ${l.endsWith('on') ? 'shown' : 'hidden'}\r\n`;
+      else if (/^test (on|off)$/.test(l)) out = l.endsWith('on') ? "Test mode on. Type 'test off' to stop, 'stats' for a summary.\r\n" : 'Test mode off.\r\n';
+      else out = `(demo node: '${l}' is not simulated)\r\n`;
+      this.emit(out + (this.mode === 'text' ? 'text> ' : '> '));
+    }
+  }
+  async close() { clearInterval(this.timer); }
+}
+
+/* ---------- state ---------- */
+let link = null, mode = '?', partial = '', lastSent = '';
+const dec = new TextDecoder();
+const logLines = [];           // {t, s, k}
+let capture = null;            // lines of the reply to the last command
+let whoRows = null, gpsRows = null;
+let nodes = [], myCall = '', monitor = null, test = null, unread = 0;
+const msgs = [];
+
+function setMode(m) {
+  mode = m;
+  $('stat').className = link ? (m === 'text' ? 'txm' : 'on') : '';
+  $('statT').textContent = link ? `${link.name} · ${m === 'text' ? 'text mode' : m === 'cmd' ? 'command mode' : 'connected'}` : 'Not connected';
+  $('kTextS').textContent = m === 'text' ? 'on: tap to leave' : 'off: tap to enter';
+  $('kText').classList.toggle('act', m === 'text');
+  $('bConn').textContent = link ? 'Disconnect' : 'Connect';
+  $('bConn').className = link ? '' : 'pri';
+}
+
+/* ---------- incoming stream ---------- */
+const ANSI = /\x1b\[[0-9;?]*[A-Za-z]/g;
+function onData(bytes) {
+  partial += dec.decode(bytes, { stream: true });
+  let i;
+  while ((i = partial.indexOf('\n')) >= 0) {
+    let line = partial.slice(0, i).replace(/\r+$/, '');
+    partial = partial.slice(i + 1);
+    const cr = line.lastIndexOf('\r');
+    if (cr >= 0) line = line.slice(cr + 1);       // carriage return overwrites the line
+    line = line.replace(ANSI, '').replace(/[\x00-\x08\x0b-\x1f]/g, '');
+    handleLine(line);
+  }
+  const p = partial.slice(partial.lastIndexOf('\r') + 1).replace(ANSI, '');
+  if (p === 'text> ') { setMode('text'); endCapture(); }
+  else if (p === '> ') { setMode('cmd'); endCapture(); }
+}
+
+function handleLine(line) {
+  let kind = '';
+  const pm = line.match(/^(text> |> )(.*)$/);
+  if (pm) {
+    setMode(pm[1] === '> ' ? 'cmd' : 'text'); line = pm[1] + pm[2]; kind = 'x';
+    if (capture && pm[2].trim() === lastSent) capture.echoed = true;
+  }
+  if (line === '' ) return;
+  addLog(line, kind || (/^! /.test(line) ? 'e' : ''));
+  if (pm) return;                                  // our own echo
+  if (capture && capture.echoed) capture.push(line);
+  parse(line);
+}
+
+function parse(l) {
+  let m;
+  if (/^Text mode\./.test(l)) setMode('text');
+  else if (/^Back to command mode/.test(l)) setMode('cmd');
+  if ((m = l.match(/^FH-TDMA LoRa node \S+, net (\S+), (\S+)/))) myCall = m[2];
+  // who table
+  if (/^name\s+addr\s+slot\s+role/.test(l)) { whoRows = []; return; }
+  if (whoRows) {
+    m = l.match(/^(\S{1,11})\s+(\d+)\s+(-?\d+)\s+(?:(manager|deputy[123])\s+)?(\d+)\s+([0-9A-F]{8})\s*(.*)$/);
+    if (m) { whoRows.push({ call: m[1], addr: +m[2], slot: +m[3], role: m[4] || '', heard: +m[5], id: m[6], dist: m[7] === '(me)' ? '' : m[7], me: m[7] === '(me)' }); return; }
+    if (l === '(directory empty)') whoRows = [];
+    nodes = whoRows; whoRows = null; drawNodes();
+  }
+  // gps
+  if (/^GPS bytes rx:/.test(l)) gpsRows = [['Data', l.replace(/^GPS /, '')]];
+  else if (gpsRows) {
+    m = l.match(/^(UTC|Fix|Sats|PPS):\s+(.*)$/);
+    if (m) { gpsRows.push([m[1], m[2]]); if (m[1] === 'PPS') { drawGps(gpsRows); gpsRows = null; } }
+    else if (/^\s+No data from GPS/.test(l)) gpsRows.push(['Note', l.trim()]);
+  }
+  // modes
+  if ((m = l.match(/^Texts addressed to other nodes \(@CALL\): (shown|hidden)/))) { monitor = m[1] === 'shown'; drawModes(); }
+  if (/^Test mode on/.test(l)) { test = true; drawModes(); }
+  if (/^Test mode (off|is off)/.test(l)) { test = false; drawModes(); }
+  if (/^Test mode is on/.test(l)) { test = true; drawModes(); }
+  // texts
+  if ((m = l.match(/^\[me\] (.*)$/))) addMsg({ mine: true, text: m[1] });
+  else if ((m = l.match(/^\[(delivered to [^\]]+|not acknowledged[^\]]*|heard by [^\]]+)\] "(.*)"$/))) setStatus(m[2], m[1]);
+  else if ((m = l.match(/^\[(not sent: [^\]]+)\] "(.*)"$/))) setStatus(m[2], m[1]);
+  else if ((m = l.match(/^\(not sent: (.*)\)$/))) addMsg({ mine: true, text: lastText || '', meta: 'not sent: ' + m[1] });
+  else if ((m = l.match(/^\[([^\]]{1,16})\] (.*)$/)) && !/^(POS |TX voice|RX voice|bridge$)/.test(m[1])) {
+    const from = m[1].replace(/\/\d+$/, '');
+    addMsg({ from, text: m[2] });
+  }
+}
+
+function setStatus(short, status) {
+  const pre = short.replace(/\.\.\.$/, '');
+  for (let i = msgs.length - 1; i >= 0; i--) {
+    const x = msgs[i];
+    if (x.mine && !x.done && x.text.startsWith(pre)) { x.meta = status; x.done = true; drawMsgs(); return; }
+  }
+}
+
+/* ---------- log ---------- */
+const hhmmss = d => d.toTimeString().slice(0, 8);
+function addLog(s, k) {
+  const e = { t: new Date(), s, k };
+  logLines.push(e);
+  if (logLines.length > 5000) logLines.splice(0, 1000);
+  if (logLines.length % 1000 === 0) drawLog(); else appendLog(e);
+}
+function logHtml(e) { return (stamp ? `<span class="t">${hhmmss(e.t)} </span>` : '') + (e.k ? `<span class="${e.k}">${esc(e.s)}</span>` : esc(e.s)) + '\n'; }
+let stamp = true;
+function appendLog(e) { $('logP').insertAdjacentHTML('beforeend', logHtml(e)); follow(); }
+function drawLog() { $('logP').innerHTML = logLines.map(logHtml).join(''); follow(); }
+function follow() { if ($('follow').checked) $('log').scrollTop = $('log').scrollHeight; }
+function logText() { return logLines.map(e => `${hhmmss(e.t)} ${e.s}`).join('\n') + '\n'; }
+
+/* ---------- drawing ---------- */
+function drawNodes() {
+  $('noNodes').style.display = nodes.length ? 'none' : '';
+  if (!nodes.length) $('noNodes').textContent = 'Directory empty: no nodes heard yet.';
+  $('nodes').innerHTML = nodes.map(n => `<tr class="${n.me ? 'me' : ''}" data-call="${esc(n.call)}"><td>${esc(n.call)}${n.role ? `<div class="role">${esc(n.role)}</div>` : ''}</td><td class="n">${n.slot < 0 ? '–' : n.slot}</td><td class="n">${n.heard} s</td><td>${esc(n.dist)}</td></tr>`).join('');
+  const me = nodes.find(n => n.me); if (me) myCall = me.call;
+  const cur = $('to').value;
+  $('to').innerHTML = '<option value="">All</option>' + nodes.filter(n => !n.me).map(n => `<option>${esc(n.call)}</option>`).join('');
+  if ([...$('to').options].some(o => o.value === cur)) $('to').value = cur;
+}
+function drawGps(rows) { $('gps').innerHTML = rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join(''); }
+function drawModes() {
+  $('kMonS').textContent = monitor == null ? 'on/off' : monitor ? 'on: all @CALL texts' : 'off: mine only';
+  $('kMon').classList.toggle('act', !!monitor);
+  $('kTestS').textContent = test == null ? 'on/off' : test ? 'on: pinging' : 'off';
+  $('kTest').classList.toggle('act', !!test);
+}
+function addMsg(x) {
+  x.t = new Date();
+  x.dm = /^@\S+ /.test(x.text);
+  msgs.push(x); if (msgs.length > 300) msgs.shift();
+  if (!x.mine && !$('t-texts').classList.contains('cur')) { unread++; $('nNew').textContent = unread; }
+  drawMsgs();
+}
+function drawMsgs() {
+  $('noMsg').style.display = msgs.length ? 'none' : '';
+  $('msgs').querySelectorAll('.msg').forEach(e => e.remove());
+  $('msgs').insertAdjacentHTML('beforeend', msgs.map(x => `<div class="msg${x.mine ? ' mine' : ''}${x.dm ? ' dm' : ''}"><span class="who">${esc(x.mine ? 'Me' : x.from)}</span>${esc(x.text)}<span class="meta">${hhmmss(x.t)}${x.mine ? ' · ' + esc(x.meta || 'sending…') : ''}</span></div>`).join(''));
+  if ($('t-texts').classList.contains('cur')) window.scrollTo(0, document.body.scrollHeight);
+}
+
+/* ---------- sending ---------- */
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+let busy = Promise.resolve(), lastText = '';
+function queue(fn) { busy = busy.then(fn).catch(e => addLog('page: ' + e.message, 'e')); return busy; }
+async function sendRaw(s) { if (!link) throw new Error('Not connected'); await link.write(enc.encode(s)); }
+async function waitMode(m, ms = 1500) { const t0 = Date.now(); while (mode !== m && Date.now() - t0 < ms) await sleep(40); }
+
+// Run a command, leaving text mode first (in text mode every line is sent as a text).
+function cmd(c, show = true) {
+  if (!link) { showErr('Connect to a node first.'); return; }
+  return queue(async () => {
+    if (mode !== 'cmd') { await sendRaw('\x03'); await waitMode('cmd'); }
+    lastSent = c;
+    capture = show ? [] : null;
+    if (show) { $('outP').classList.remove('hint'); $('outP').textContent = '> ' + c + '\n…'; }
+    await sendRaw(c + '\r');
+    await sleep(250);
+  });
+}
+function endCapture() {
+  if (!capture || !capture.echoed) return;
+  const lines = capture; capture = null;
+  $('outP').textContent = '> ' + lastSent + '\n' + (lines.length ? lines.join('\n') : '(no reply)');
+}
+function sendText() {
+  const body = $('txt').value.trim();
+  if (!body) return;
+  if (!link) { showErr('Connect to a node first.'); return; }
+  const to = $('to').value;
+  const line = to && !/^@/.test(body) ? `@${to} ${body}` : body;
+  if (line.length > 200) { showErr('Texts are up to 200 characters.'); return; }
+  $('txt').value = ''; count();
+  lastText = line;
+  queue(async () => {
+    const wasCmd = mode !== 'text';
+    if (wasCmd) { await sendRaw('text\r'); await waitMode('text'); }
+    await sendRaw(line + '\r');
+    await sleep(300);
+    if (wasCmd) { await sendRaw('exit\r'); await waitMode('cmd'); }
+  });
+}
+function count() { $('cnt').textContent = `${$('txt').value.length + ($('to').value && !/^@/.test($('txt').value) ? $('to').value.length + 2 : 0)}/200`; }
+
+/* ---------- connect ---------- */
+const isAndroid = /Android/i.test(navigator.userAgent);
+async function connect(kind) {
+  showErr('');
+  try {
+    let l;
+    if (kind === 'demo') l = new DemoLink();
+    else if (kind === 'serial') l = new SerialLink(await navigator.serial.requestPort());
+    else l = new UsbLink(await navigator.usb.requestDevice({ filters: USB_FILTERS }));
+    await useLink(l);
+  } catch (e) {
+    if (e.name === 'NotFoundError') return;        // picker closed
+    let hint = '';
+    if (/Access denied|claim|SecurityError/i.test(e.message + e.name)) hint = isAndroid ? ' Another app may have the USB port open: close serial terminal apps, unplug and plug the board in again.' : ' On a PC the system driver owns the port: use the Web Serial choice instead.';
+    showErr(esc('Could not connect: ' + e.message + '.' + hint));
+  }
+}
+async function useLink(l) {
+  l.onLost = () => { addLog('page: connection lost', 'e'); link = null; setMode('?'); };
+  await l.open(onData);
+  link = l; setMode('?');
+  addLog(`page: connected (${l.name})`, 'x');
+  await sleep(300);
+  await sendRaw('\r');                             // reprints the prompt, which tells the mode
+  await sleep(400);
+  if (!nodes.length) cmd('who', false);
+}
+async function disconnect() { const l = link; link = null; setMode('?'); await l?.close(); addLog('page: disconnected', 'x'); }
+
+$('bConn').onclick = async () => {
+  if (link) return disconnect();
+  // Android: WebUSB first (works on phones with USB host). PC: Web Serial first.
+  const opts = [];
+  if (navigator.usb) opts.push(['USB cable', 'usb']);
+  if (navigator.serial) opts.push([navigator.usb ? 'Web Serial port' : 'USB serial port', 'serial']);
+  if (!isAndroid) opts.reverse();
+  opts.push(['Demo node (no board)', 'demo']);
+  const i = await ask(opts.length > 1 ? 'Connect how?' : 'This browser has no USB access here. Try the demo?', [...opts.map(o => o[0]), 'Cancel'], 0);
+  if (i < opts.length) connect(opts[i][1]);
+};
+
+/* ---------- controls ---------- */
+document.querySelectorAll('[data-c]').forEach(b => b.onclick = () => cmd(b.dataset.c));
+$('bWho').onclick = () => cmd('who');
+$('bGps').onclick = () => cmd('gps');
+$('kText').onclick = () => { if (!link) return showErr('Connect to a node first.'); queue(async () => { if (mode === 'text') { await sendRaw('exit\r'); await waitMode('cmd'); } else { await sendRaw('text\r'); await waitMode('text'); } }); };
+$('kMon').onclick = () => cmd('set monitor ' + (monitor ? 'off' : 'on'));
+$('kTest').onclick = () => cmd('test ' + (test ? 'off' : 'on'));
+$('kBoot').onclick = async () => { if (await ask('Restart the board?', ['Reboot', 'Cancel'], 0) === 0) cmd('reboot'); };
+$('bRaw').onclick = () => { const c = $('raw').value.trim(); if (c) { cmd(c); $('raw').value = ''; } };
+$('raw').onkeydown = e => { if (e.key === 'Enter') $('bRaw').onclick(); };
+$('bSend').onclick = sendText;
+$('txt').onkeydown = e => { if (e.key === 'Enter') sendText(); };
+$('txt').oninput = count; $('to').onchange = () => { count(); $('txt').placeholder = $('to').value ? `Direct text to ${$('to').value}` : 'Text to the net'; };
+$('nodes').onclick = e => {
+  const tr = e.target.closest('tr'); if (!tr || tr.classList.contains('me')) return;
+  $('to').value = tr.dataset.call; $('to').onchange(); tab('texts'); $('txt').focus();
+};
+let whoTimer = null;
+$('autoWho').onchange = e => { clearInterval(whoTimer); if (e.target.checked) whoTimer = setInterval(() => { if (link && mode === 'cmd') cmd('who', false); }, 30000); };
+
+$('bSave').onclick = () => {
+  const d = new Date(), p = n => String(n).padStart(2, '0');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([logText()], { type: 'text/plain' }));
+  a.download = `fhtdma-log-${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}.txt`;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+};
+$('bCopy').onclick = async () => { try { await navigator.clipboard.writeText(logText()); $('bCopy').textContent = 'Copied'; } catch (e) { $('bCopy').textContent = 'Copy failed'; } setTimeout(() => $('bCopy').textContent = 'Copy', 1500); };
+$('bClear').onclick = () => { logLines.length = 0; drawLog(); };
+$('stamp').onchange = e => { stamp = e.target.checked; drawLog(); };
+let lock = null;
+$('wake').onchange = async e => {
+  try { if (e.target.checked) { lock = await navigator.wakeLock.request('screen'); } else { await lock?.release(); lock = null; } }
+  catch (err) { e.target.checked = false; }
+};
+document.addEventListener('visibilitychange', async () => { if (document.visibilityState === 'visible' && $('wake').checked) try { lock = await navigator.wakeLock.request('screen'); } catch (e) {} });
+
+function tab(t) {
+  document.querySelectorAll('nav [data-t]').forEach(b => b.setAttribute('aria-selected', b.dataset.t === t));
+  document.querySelectorAll('main section').forEach(s => s.classList.toggle('cur', s.id === 't-' + t));
+  if (t === 'texts') { unread = 0; $('nNew').textContent = ''; window.scrollTo(0, document.body.scrollHeight); }
+  if (t === 'log') follow();
+}
+document.querySelectorAll('nav [data-t]').forEach(b => b.onclick = () => tab(b.dataset.t));
+
+if (navigator.usb) navigator.usb.addEventListener('disconnect', e => { if (link && link.dev === e.device) { link.alive = false; link = null; setMode('?'); addLog('page: USB unplugged', 'e'); } });
+if (!navigator.usb && !navigator.serial) showErr(window.isSecureContext ? 'This browser has no USB access. Use Chrome on Android, or Chrome or Edge on a PC. Demo node still works.' : 'USB needs a secure (https) page. Demo node still works.');
+setMode('?');
+drawModes();
+}
+</script>
+</body>
+</html>
