@@ -44,16 +44,13 @@ is sent as a text. Received texts show in either mode.
 
 ## Opening the page
 
-The page needs an https address. Ways to get one:
+Open **https://dcmk1mr2.github.io/fhtdma-web/** in Chrome on the phone. It's served by
+GitHub Pages from the public repository github.com/dcmk1mr2/fhtdma-web, whose
+`index.html` is a copy of `web/phone.html`. After changing `web/phone.html` here, copy
+it over that `index.html` and push; Pages republishes it in about a minute.
 
-- **GitHub Pages.** The workflow in `.github/workflows/pages.yml` publishes the `web/`
-  folder when it changes on `main`. Turn it on once in the repository's
-  Settings > Pages > Source: GitHub Actions. GitHub Pages on a private repository
-  needs a paid GitHub plan; on a free plan, put `phone.html` in a public repository
-  instead (the page holds no settings or secrets).
-- **From a PC on the bench** for a quick try: Chrome treats `http://localhost` as
-  secure, so `python -m http.server` in `web/` works for Chrome on that PC, not
-  for the phone.
+USB access needs an https page, so opening the file from the phone's storage won't
+work. On a PC, Chrome also allows `http://localhost` (`python -m http.server` in `web/`).
 
 Chrome on Android only got Web Serial recently (Chrome 148, and only on phones that
 expose serial ports), so the page uses WebUSB on the phone, which every Android Chrome
