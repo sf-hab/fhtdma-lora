@@ -786,10 +786,24 @@ static void pinScan() {
                   cand[i] == g_settings.gpsRx ? "  (gps rx now)" : cand[i] == g_settings.gpsPps ? "  (gps pps now)" : "");
     if (edges[i] > 50 && (best < 0 || edges[i] > edges[best])) best = i;
   }
-  if (best >= 0)
-    Serial.printf("GPS TX looks like GPIO%d (serial data makes hundreds of edges). Use: set gps %d none %d\r\n",
-                  cand[best], cand[best], g_settings.gpsPps);
-  else
+  char tx[8];
+  if (g_settings.gpsTx >= 0) snprintf(tx, sizeof(tx), "%d", g_settings.gpsTx);
+  else strcpy(tx, "none");
+  int bp = best >= 0 ? cand[best] : -1;
+  if (bp >= 0 && bp == g_settings.gpsRx) {
+    Serial.printf("GPS data is arriving on GPIO%d, the gps rx pin now: the GPS TX wire is right.\r\n", bp);
+  } else if (bp >= 0 && bp == g_settings.gpsPps) {
+    // Never suggest one pin for both: the GPS TX and PPS wires look swapped.
+    Serial.printf("Serial data is on GPIO%d, the PPS pin: the GPS TX and PPS wires look swapped.\r\n", bp);
+    if (g_settings.gpsRx >= 0)
+      Serial.printf("Swap the two wires, or keep them and use: set gps %d %s %d\r\n", bp, tx, g_settings.gpsRx);
+    else
+      Serial.printf("Move the GPS TX wire to a free pin, or use: set gps %d %s none\r\n", bp, tx);
+  } else if (bp >= 0) {
+    Serial.printf("GPS TX looks like GPIO%d (serial data makes hundreds of edges). Use: set gps %d %s ", bp, bp, tx);
+    if (g_settings.gpsPps >= 0) Serial.printf("%d\r\n", g_settings.gpsPps);
+    else Serial.print("none\r\n");
+  } else
     Serial.print("No busy pin found. A GPS sends data every second, so its TX isn't on any of these pins.\r\n");
   Serial.print("PPS shows 2 edges per second, and only once the GPS has a fix. Reboot after changing pins.\r\n");
 }
