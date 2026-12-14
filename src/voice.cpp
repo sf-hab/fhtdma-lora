@@ -15,7 +15,7 @@ namespace voice {
 // Header flags byte: codec mode (high 4 bits) | frame count (low 4 bits). Payload: the
 // frames only (up to 51 bytes): per 120 ms slot, Codec2 2400 fits 8 frames (160 ms),
 // 1600 fits 6 (240 ms), 1200 fits 8 (320 ms). That margin lets the talker catch up
-// after the slots it has to skip (beacon, bench sync).
+// after the slots it has to skip (beacon, time sync).
 static const int SLOT_MS = SLOT_US / 1000;
 static const uint32_t TOT_MS = 180000;     // time-out timer: a stuck PTT gives up the floor after 3 min
 static const uint32_t BUSY_MS = 400;        // floor stays busy this long after the last packet
@@ -117,12 +117,12 @@ bool setMode(int bitrate) {
 }
 
 // Share of slots the talker gets: not the manager's beacon (position 0, managed
-// nets), not bench sync slots (1 in SYNC_PERIOD), and with the window not 1 in
+// nets), not time sync slots (1 in SYNC_PERIOD), and with the window not 1 in
 // WINDOW_EVERY either.
 static float slotShare(bool window) {
   float f = 1.0f;
   if (g_settings.netMode == NetMode::Managed && net::currentN()) f -= 1.0f / net::currentN();
-  if (g_settings.timeMode != TimeMode::Gps) f -= 1.0f / SYNC_PERIOD;
+  if (g_settings.timeMode == TimeMode::Auto) f -= 1.0f / SYNC_PERIOD;
   if (window) f -= 1.0f / WINDOW_EVERY;
   return f;
 }
@@ -167,7 +167,7 @@ void loop() {
     static uint32_t lastWarn = 0;
     if (now - lastWarn > 5000) {
       lastWarn = now;
-      terminal::printAsync("! Voice needs slots: hop on and time synced (bench or gps)");
+      terminal::printAsync("! Voice needs slots: hop on and time synced (time auto or gps)");
     }
     return;
   }
@@ -340,7 +340,7 @@ bool playBlock(int16_t* out, int n) {
   int queued = s_rxLen / s_decBpf;
   portEXIT_CRITICAL(&s_mux);
   // Start once 1.5 slots of audio are buffered: covers the skipped slots (manager
-  // beacon, bench sync) between packets.
+  // beacon, time sync) between packets.
   if (!s_playing) {
     int need = (SLOT_MS * 8 * 3 / 2 + s_decSpf - 1) / s_decSpf;  // >= 180 ms of audio
     if (queued < need) return false;

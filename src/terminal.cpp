@@ -10,8 +10,10 @@
 #include "radio.h"
 #include "settings.h"
 #include "pos.h"
+#include "survey.h"
 #include <math.h>
 #include "timebase.h"
+#include "timesrc.h"
 #include <stdarg.h>
 
 namespace terminal {
@@ -61,6 +63,8 @@ static void help() {
       "  who                  nodes on the net: call, address, slot, last heard, distance\r\n"
       "  pos                  my position and every position report heard (distance, bearing)\r\n"
       "  scan [all|reset]     idle-time channel survey: busy channels, other LoRa nets\r\n"
+      "  survey on [s] [chan] drive survey: noise on every channel + GPS position as CSV (stops TX)\r\n"
+      "  survey off           end the drive survey, back on the net\r\n"
       "  audio                mic level, PTT and audio test status\r\n"
       "  audio loop on|off|ptt|codec  mic to speaker: always, off, while PTT held, or through Codec2\r\n"
       "  audio tone on|off    1 kHz test tone on the audio output\r\n"
@@ -78,11 +82,11 @@ static void help() {
       "  set listen <s>       seconds to listen for a manager before starting a net\r\n"
       "  set n <2-256>        starting N if this node starts the net (static: N for all)\r\n"
       "  set id <0..N-1>      static mode only: node ID = slot (unique per node)\r\n"
-      "  set hop on|off       TDMA + frequency hopping (needs bench or gps time)\r\n"
-      "  set ch <0-126>       fixed channel when hop is off, and bench sync channel\r\n"
+      "  set hop on|off       TDMA + frequency hopping (needs time auto or gps)\r\n"
+      "  set ch <0-126>       fixed channel when hop is off, and time acquisition channel\r\n"
       "  set power <dBm>      maximum TX power, 2..17 (SX1276) or -9..22 (SX1262)\r\n"
       "  set interval <ms>    test ping interval when hop is off (200-60000)\r\n"
-      "  set time <mode>      local | bench | benchmaster | gps\r\n"
+      "  set time <mode>      auto (GPS, else follow or be the time source) | gps | local\r\n"
       "  set gps <rx> [tx] [pps]  GPS pins (rx = pin wired to GPS TX); reboot to apply\r\n"
       "  set voice on|off     PTT sends Codec2 voice to the net\r\n"
       "  set codec <rate>     Codec2 bit rate: 2400 (default), 1600 or 1200\r\n"
@@ -560,7 +564,7 @@ static void cmdSet(char* key, char* val, bool extra) {
       for (int c = 0; c < CH_COUNT; c++) {
         float f = radio::channelMHz((uint8_t)c);
         if (f + 0.0625f <= lo || f - 0.0625f >= hi) continue;
-        if (c == g_settings.channel && add) continue;  // the bench acquisition channel stays
+        if (c == g_settings.channel && add) continue;  // the time acquisition channel stays
         if (add) m[c >> 3] |= (uint8_t)(1 << (c & 7));
         else m[c >> 3] &= (uint8_t)~(1 << (c & 7));
         hit++;
@@ -662,11 +666,14 @@ static void cmdSet(char* key, char* val, bool extra) {
   } else if (!strcasecmp(key, "time")) {
     TimeMode m;
     if (!parseTimeMode(val, m)) {
-      Serial.print("time mode must be local, bench, benchmaster or gps\r\n");
+      Serial.print("time mode must be auto, gps or local\r\n");
       return;
     }
+    if (!strcasecmp(val, "bench") || !strcasecmp(val, "benchmaster"))
+      Serial.print("bench and benchmaster are now time auto: the time source is chosen by itself\r\n");
     g_settings.timeMode = m;
     timebase::reset();
+    timesrc::begin();
     if (m == TimeMode::Local && !bandIsHam(g_settings.band))
       Serial.print("note: local time on the 915 band is receive only (no fixed-channel transmit under Part 15.247)\r\n");
     rejoin = true;
@@ -783,15 +790,30 @@ static void pinScan() {
                   cand[i] == g_settings.gpsRx ? "  (gps rx now)" : cand[i] == g_settings.gpsPps ? "  (gps pps now)" : "");
     if (edges[i] > 50 && (best < 0 || edges[i] > edges[best])) best = i;
   }
-  if (best >= 0)
-    Serial.printf("GPS TX looks like GPIO%d (serial data makes hundreds of edges). Use: set gps %d none %d\r\n",
-                  cand[best], cand[best], g_settings.gpsPps);
-  else
+  char tx[8];
+  if (g_settings.gpsTx >= 0) snprintf(tx, sizeof(tx), "%d", g_settings.gpsTx);
+  else strcpy(tx, "none");
+  int bp = best >= 0 ? cand[best] : -1;
+  if (bp >= 0 && bp == g_settings.gpsRx) {
+    Serial.printf("GPS data is arriving on GPIO%d, the gps rx pin now: the GPS TX wire is right.\r\n", bp);
+  } else if (bp >= 0 && bp == g_settings.gpsPps) {
+    // Never suggest one pin for both: the GPS TX and PPS wires look swapped.
+    Serial.printf("Serial data is on GPIO%d, the PPS pin: the GPS TX and PPS wires look swapped.\r\n", bp);
+    if (g_settings.gpsRx >= 0)
+      Serial.printf("Swap the two wires, or keep them and use: set gps %d %s %d\r\n", bp, tx, g_settings.gpsRx);
+    else
+      Serial.printf("Move the GPS TX wire to a free pin, or use: set gps %d %s none\r\n", bp, tx);
+  } else if (bp >= 0) {
+    Serial.printf("GPS TX looks like GPIO%d (serial data makes hundreds of edges). Use: set gps %d %s ", bp, bp, tx);
+    if (g_settings.gpsPps >= 0) Serial.printf("%d\r\n", g_settings.gpsPps);
+    else Serial.print("none\r\n");
+  } else
     Serial.print("No busy pin found. A GPS sends data every second, so its TX isn't on any of these pins.\r\n");
   Serial.print("PPS shows 2 edges per second, and only once the GPS has a fix. Reboot after changing pins.\r\n");
 }
 
 static void printScan(bool all);
+static void cmdSurvey(const char* a1, const char* a2, const char* a3);
 
 // Text mode, "@CALL text": catch a target that can't work before sending. Returns
 // false (and says why) to refuse; an unknown call only gets a note, since a Pi bridge
@@ -859,6 +881,8 @@ static void runCommand(char* line) {
     } else {
       printScan(a1 && !strcasecmp(a1, "all"));
     }
+  } else if (!strcasecmp(cmd, "survey")) {
+    cmdSurvey(a1, a2, a3);
   } else if (!strcasecmp(cmd, "set") && a1 && !strcasecmp(a1, "pos")) {
     if (a2 && !strcasecmp(a2, "gps") && !a3) {
       g_settings.posFixed = false;
@@ -928,6 +952,40 @@ static bool isExitWord(const char* s) {
   for (const char* w : words)
     if (!strcasecmp(s, w)) return true;
   return false;
+}
+
+// `survey on [seconds] [chan]` / `survey off`: the drive survey (survey.cpp).
+static void cmdSurvey(const char* a1, const char* a2, const char* a3) {
+  if (!a1) {
+    survey::printStatus(Serial);
+    return;
+  }
+  if (!strcasecmp(a1, "off") || !strcasecmp(a1, "stop")) {
+    if (!survey::active()) Serial.print("Drive survey is off.\r\n");
+    survey::stop();
+    return;
+  }
+  if (strcasecmp(a1, "on") && strcasecmp(a1, "start")) {
+    Serial.print("usage: survey on [seconds] [chan]  |  survey off\r\n");
+    return;
+  }
+  uint32_t secs = 5;
+  bool chan = false;
+  const char* args[2] = {a2, a3};
+  for (const char* a : args) {
+    if (!a) continue;
+    if (!strcasecmp(a, "chan") || !strcasecmp(a, "all")) {
+      chan = true;
+    } else {
+      long v = atol(a);
+      if (v < 2 || v > 3600) {
+        Serial.print("usage: survey on [seconds 2-3600, default 5] [chan]\r\n");
+        return;
+      }
+      secs = (uint32_t)v;
+    }
+  }
+  survey::start(secs, chan);
 }
 
 // `scan`: what the idle-time survey has seen on each channel.

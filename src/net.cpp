@@ -360,7 +360,7 @@ static void becomeManager(bool keepMap) {
     s_sch.n = g_settings.slots < N_MIN ? N_MIN : g_settings.slots;
     // Random start, so two nodes that claim the net in the same slot still put
     // their beacons (position 0) in different slots and hear each other.
-    // S0 odd keeps the bench sync slot (every 32nd) off position 0 for even N.
+    // S0 odd keeps the time sync slot (every 32nd) off position 0 for even N.
     int64_t s0 = s + 2 + random(0, s_sch.n);
     if ((s0 & 1) == 0) s0++;
     s_sch.s0 = s0;
@@ -1357,7 +1357,7 @@ uint8_t myAddr() {
 
 // Fixed frequency, radio task: the channel for slot s. Newcomers and lost nodes
 // wait on the home channel, so the manager's beacon goes there about every 6 s
-// (every frame for N >= 42), and 1 bench sync slot in 4 goes there too.
+// (every frame for N >= 42), and 1 time sync slot in 4 goes there too.
 uint8_t slotChannel(int64_t s, bool syncSlot) {
   uint8_t home = fixedHome();
   portENTER_CRITICAL(&s_mux);

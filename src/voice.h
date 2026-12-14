@@ -3,7 +3,7 @@
 
 // Push-to-talk Codec2 voice in "floor mode": while PTT is held and nobody else is
 // talking, this node sends a voice packet in every slot except the net manager's
-// beacon slot and the bench sync slot. Everyone else stays quiet, plays the
+// beacon slot and the time sync slots. Everyone else stays quiet, plays the
 // voice, and resumes normal traffic once the talker stops.
 //
 // Codec2 2400 (default): 6 bytes per 20 ms frame, up to 8 frames (160 ms) per 120 ms slot.

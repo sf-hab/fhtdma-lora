@@ -2,7 +2,7 @@
 
 [Back to the README](../README.md)
 
-`help` on a node prints a shorter version. Defaults in brackets. `set name` is an old alias for `set mycall`.
+`help` on a node prints a shorter version. Defaults in brackets. `set name` is the same as `set mycall`.
 
 ```
 -- Looking --
@@ -10,10 +10,12 @@ help                 command list
 status               firmware, net, power, band, radio, time, hopping, texts, voice
 set                  all current settings
 who                  nodes on the net: call sign, address, slot, role, last heard, distance
-stats [reset]        per-node packet counts, loss, RSSI, time error; packets by type
+stats [reset]        per-node packet counts, loss, RSSI, time error; failed retunes; packets by type
 gps                  GPS time, fix, satellites, PPS
 pos                  my position and every position report heard
 scan [all|reset]     channel survey: busy channels, other LoRa nets, hop set, blocks
+survey on [s] [chan] drive survey: noise on every channel + GPS position as CSV, no TX [5 s]
+survey off           end the drive survey (docs/noise-survey.md)
 pinscan              find which GPIO a signal (e.g. GPS TX) is wired to
 reboot
 
@@ -41,11 +43,11 @@ set lightsleep on|off with powersave: ESP32 light sleep in those slots; not in t
 -- Same on every node of a net --
 set call <CALL>      net call sign: seeds the hops, keeps nets apart
 set band <band>      915 (Part 15) | 33cm | 70cm (Part 97), reboot to apply [915]
-set time <mode>      bench | benchmaster (one per bench) | gps | local (ham bands) [bench]
+set time <mode>      auto (GPS, else follow or be the time source) | gps | local (ham bands) [auto]
 set netmode <mode>   managed | static [managed]
 set n <2-256>        starting N if this node starts the net (static mode: N for all) [8]
 set listen <s>       how long to listen for a manager before starting a net [20]
-set hop on|off       TDMA + hopping, needs bench or gps time [on]
+set hop on|off       TDMA + hopping, needs time auto or gps [on]
 set sf 7|6|5         spreading factor; 6/5 SX1262 boards only, shorter range [7]
 set bw 125|62.5      bandwidth kHz; 62.5 only at sf 5 (about 3 dB more range) [125]
 set base70 <MHz>     70cm: first of the 10 channels, 420.0-448.2 [433.1]
@@ -61,7 +63,7 @@ set hopbusy <pct>    busy in this % of quiet slots counts as busy, 5-90 [20]
 set netmove on|off   fixed frequency: manager moves the net off a busy channel [on]
 set lbt <dBm>|off    listen before talk: hold a packet if the channel is above this [-90]
 set survey on|off    measure idle channels for scan [on]
-set ch <0-126>       fixed channel (hop off, ham bands) and bench acquisition channel [63]
+set ch <0-126>       fixed channel (hop off, ham bands) and time acquisition channel [63]
 
 -- Power and ID --
 set power <dBm>      maximum TX power: 2..17 (SX1276/78) or -9..22 (SX1262) [2]

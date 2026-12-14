@@ -1,8 +1,9 @@
 # FH-TDMA LoRa node firmware
 
 Firmware for a frequency-hopped TDMA LoRa network: US 902-928 MHz under FCC Part 15.247,
-or the 33 cm and 70 cm amateur bands under Part 97. Time comes from GPS (PPS) or, on a
-bench, from one board acting as time master. Current version: **0.27.2**.
+or the 33 cm and 70 cm amateur bands under Part 97. Time comes from GPS (PPS) where a
+node has it, and otherwise from a node the net chooses as its time source. Current
+version: **0.29.0**.
 
 | Board | Radio | PlatformIO env |
 |-------|-------|----------------|
@@ -15,7 +16,7 @@ bench, from one board acting as time master. Current version: **0.27.2**.
 
 All boards use the same packet format and settings, so they can share a net (on the same
 band). Hardware testing so far is on Heltec V3.2 boards (up to 6 nodes): static and managed
-slots, bench time, CW/RTTY station ID and voice (Codec2 2400 bit/s is good with good audio hardware and the
+slots, time without GPS, CW/RTTY station ID and voice (Codec2 2400 bit/s is good with good audio hardware and the
 levels set right; see Getting good voice in docs/using-the-net.md). The other boards' builds are compile-checked only.
 Design doc: https://claude.ai/artifact/E8x5DL42hH3cXBXfDEWVhU
 
@@ -29,8 +30,9 @@ Design doc: https://claude.ai/artifact/E8x5DL42hH3cXBXfDEWVhU
 | [Using the net](docs/using-the-net.md) | Voice, position reports, texts, busy channels and blocks, fixed-frequency nets, adaptive power, spreading factor and bandwidth, power save |
 | [Other boards](docs/boards.md) | LilyGO T-Beam, Seeed XIAO ESP32-S3, Ebyte E22-400M22S |
 | [Amateur bands (Part 97)](docs/part97.md) | 33 cm and 70 cm, station ID, orthogonal nets, capacity |
+| [Noise survey](docs/noise-survey.md) | Wardriving: map where the band is noisy, real signals or receiver overload |
 | [Terminal commands](docs/commands.md) | Every command, grouped |
-| [Bench test and GPS time](docs/bench-test.md) | Testing without GPS, how GPS time works |
+| [Time, GPS and a bench test](docs/time-and-gps.md) | How nodes agree on time with or without GPS, a bench test, GPS noise that prevents a fix |
 | [Phone terminal](docs/phone.md) | Run a node from Chrome on an Android phone over USB: buttons, node list, texts, saved log |
 | [Pi bridge](https://github.com/dcmk1mr2/fhtdma-pi) (separate repo) | Raspberry Pi at a high site joining nets: `@CALL` and `@ALL` across nets, Pi-to-Pi over Ethernet |
 
@@ -45,8 +47,8 @@ Design doc: https://claude.ai/artifact/E8x5DL42hH3cXBXfDEWVhU
    (`send_all.bat -File net.txt`):
    - `set call <NETCALL>`: the net call seeds the hop sequence.
    - `set band 915|33cm|70cm`, then `reboot`.
-   - Time: `set time gps` on boards with PPS. On a bench, keep `bench` and make exactly
-     one board `set time benchmaster`.
+   - Time: keep the default `set time auto`. Nodes with a GPS fix use it, the rest follow
+     a time source the net picks by itself.
    - `set power <dBm>`, the maximum. Adaptive power keeps it lower when it can.
    - Only if you use them: `set sf`, `set group` / `set netmode static`, `set block ...`.
 4. **Check:** after about 30 s `status` shows "synced" and a net role, and `who` lists the
@@ -60,7 +62,7 @@ An example `net.txt` for `send_all.bat -File` (one command per line, `#` starts 
 # net settings for the bench
 set call W6MRR
 set band 33cm
-set time bench
+set time auto
 set power 2
 903.0-903.6      # a bare frequency or range is sent as "set block ..."
 ```
@@ -110,8 +112,9 @@ A node at a Raspberry Pi bridge needs only its USB cable ([fhtdma-pi](https://gi
   shown on every received line, message and the OLED. Packets carry a 1-byte node ID.
 - **Slots:** in managed mode (default) a net manager hands out slots; in static mode a
   node's slot is its `set id`.
-- **Time:** `set time gps` (PPS), or on a bench one `benchmaster` and the rest `bench`.
-  A master that hears a master with a lower ID steps down to `bench`.
+- **Time:** `set time auto` (default): a node's own GPS (PPS) when it has a fix, else the
+  time beacons of the best source heard (GPS before free-running, then the lower ID), else
+  the node becomes the source itself. Time sources hand over by themselves.
 - **Voice (Heltec V3):** Codec2 push-to-talk at 2400 (default), 1600 or 1200 bit/s.
   The talker gets every slot while PTT is held.
 - **Bands:** `set band 915` (Part 15, default), `33cm` or `70cm` (Part 97: needs
@@ -196,7 +199,8 @@ pi/README.md       pointer: the Pi bridge software is in github.com/dcmk1mr2/fht
 include/config.h   pins, radio parameters, channel plan
 src/main.cpp       setup and main loop
 src/settings.*     config saved in flash (NVS), net tag
-src/timebase.*     network time: local, bench beacon, GPS PPS
+src/timebase.*     network time: clock discipline from GPS PPS or time beacons
+src/timesrc.*      time mode auto: which node is the time source
 src/gps.*          NMEA parsing, PPS interrupt, gps command
 src/radio.*        radio task: TDMA slot scheduler, retune, TX queue, RX timestamps
 src/hopseq.*       call-sign hop sequence (SHA-256 key, SipHash, Fisher-Yates)
@@ -217,6 +221,9 @@ test/host/         host test for the hop sequence:
 test/host/test_msg.cpp  text ACK/retry logic (build line at the top of the file)
 test/host/test_apc.cpp  adaptive power logic
 test/host/test_bridgeframe.cpp  $FHB frame checksum and parsing (same vector as fhtdma-pi tests/test_bridge.py)
+test/host/test_timesrc.cpp  time mode auto: source choice, takeover, GPS handover
+test/host/test_timebase.cpp clock discipline (PPS, holdover, glitches)
+test/host/check_boards.sh   compile check of every board against header stubs (no PlatformIO needed)
 test/host/sim/     12-node simulation of the net manager (join, growth, duplicate
                    names, failover, two nets merging, long-text slot grants); see sim_main.cpp for the build
 ```

@@ -102,7 +102,7 @@ set netnum <0-9>       the same on every node of one net, different for each net
 set group off          back to independent hopping from the net call
 ```
 
-All nets of a group must share one time source (GPS, or one bench master heard by all),
+All nets of a group must share one time source (GPS, or one time source heard by all),
 otherwise their slots drift apart and the channel offset no longer protects them. Orthogonal
 mode works on 915 and 33cm (127 channels). On 70cm (10 channels) the group is ignored. The
 adaptive hop set is off in orthogonal mode, since a substitute channel could land on another

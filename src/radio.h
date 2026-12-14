@@ -8,9 +8,10 @@
 // hop channel for that slot and listens. In slots this node owns
 // (slot mod N == node id) it transmits G/2 = 5 ms after slot start: first a
 // queued packet, otherwise whatever the slot filler supplies (test pings).
-// In bench time mode, every SYNC_PERIOD-th slot, plus the slot in each 127-slot
-// epoch that hops to the fixed channel, is a sync slot where the bench master
-// sends its time beacon. Unsynced nodes listen on the fixed channel.
+// In time mode auto, every SYNC_PERIOD-th slot, plus the slot in each 127-slot
+// epoch that hops to the acquisition channel, is a sync slot where the net's time
+// source sends its time beacon (timesrc.h). Unsynced nodes listen on the
+// acquisition channel.
 //
 // Hop off, or local time: stays on the fixed channel and sends queued packets
 // whenever the radio is free, on the amateur bands only (not 915).
@@ -68,7 +69,10 @@ struct Counters {
   uint32_t lbtHeld;      // packets held for a later slot: channel busy (listen before talk)
   uint32_t slots, slotsAsleep;  // hopping slots, and of those with the radio in standby (power save)
   uint32_t lightSleepMs;
-  uint32_t monitorSlots;  // fixed frequency: free slots spent listening to other channels  // time the ESP32 spent in light sleep (set lightsleep)
+  uint32_t monitorSlots;  // fixed frequency: free slots spent listening to other channels
+  uint32_t retuneRetry;   // setFrequency failed once (retried from standby)
+  uint32_t retuneFail;    // failed again: slot kept silent
+  uint32_t radioResets;   // 3 failed retunes in a row: radio set up again
 };
 
 // Idle-time survey of each hop channel (slots where our net was quiet).
@@ -83,5 +87,27 @@ const ChanStat* channelStats();  // 127 entries (70 cm uses the first CH70_COUNT
 void resetChannelStats();
 void resetChannelStat(uint8_t ch);
 const Counters& counters();
+
+// Drive survey (`survey on`): the radio leaves the TDMA schedule, sends
+// nothing, and sweeps every channel of the band, plus out-of-band probes on
+// the 915 / 33 cm bands (cell 850 downlink, paging 929-932). Each dwell is
+// about 10 ms: 16 instantaneous RSSI readings. Levels in tenths of a dBm.
+struct SweepStat {
+  uint32_t samples;  // RSSI readings
+  uint32_t busy;     // of those: above the busy threshold
+  int64_t sum;       // for the average
+  int32_t floor;     // lowest dwell median: the quiet noise floor
+  int32_t peak;      // highest reading
+};
+static const int SURVEY_PROBES = 6;   // 3 in the cell 850 downlink, then 3 paging
+static const int SURVEY_MAX = 127 + SURVEY_PROBES;
+float surveyProbeMHz(int i);
+int surveyChannels();                 // band channels swept (127, or 10 on 70 cm)
+int surveyProbes();                   // probes swept (0 on 70 cm)
+void setSurvey(bool on);
+bool surveyRunning();                 // radio is sweeping now
+// Copy what was measured since the last call into out (SURVEY_MAX entries:
+// channels, then probes) and start over. Returns the sweeps completed.
+uint32_t takeSurvey(SweepStat* out);
 
 }  // namespace radio
