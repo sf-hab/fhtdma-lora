@@ -20,6 +20,7 @@
 #include "terminal.h"
 #include "survey.h"
 #include "timebase.h"
+#include "timesrc.h"
 #include "wdt.h"
 
 // Boot trace: each step prints before it runs, so a hang shows where it stopped.
@@ -52,6 +53,7 @@ void setup() {
   net::begin();
   step("timebase");
   timebase::begin();
+  timesrc::begin();
   if (!safe) {
     Serial.printf("boot: gps (rx %d, tx %d, pps %d)\r\n", g_settings.gpsRx, g_settings.gpsTx, g_settings.gpsPps);
     Serial.flush();
@@ -81,6 +83,7 @@ void setup() {
 void loop() {
   gps::loop();
   radio::loop();
+  timesrc::loop();
   net::loop();
   app::loop();
   pos::loop();

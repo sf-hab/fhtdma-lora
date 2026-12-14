@@ -13,6 +13,7 @@
 #include "survey.h"
 #include <math.h>
 #include "timebase.h"
+#include "timesrc.h"
 #include <stdarg.h>
 
 namespace terminal {
@@ -81,11 +82,11 @@ static void help() {
       "  set listen <s>       seconds to listen for a manager before starting a net\r\n"
       "  set n <2-256>        starting N if this node starts the net (static: N for all)\r\n"
       "  set id <0..N-1>      static mode only: node ID = slot (unique per node)\r\n"
-      "  set hop on|off       TDMA + frequency hopping (needs bench or gps time)\r\n"
-      "  set ch <0-126>       fixed channel when hop is off, and bench sync channel\r\n"
+      "  set hop on|off       TDMA + frequency hopping (needs time auto or gps)\r\n"
+      "  set ch <0-126>       fixed channel when hop is off, and time acquisition channel\r\n"
       "  set power <dBm>      maximum TX power, 2..17 (SX1276) or -9..22 (SX1262)\r\n"
       "  set interval <ms>    test ping interval when hop is off (200-60000)\r\n"
-      "  set time <mode>      local | bench | benchmaster | gps\r\n"
+      "  set time <mode>      auto (GPS, else follow or be the time source) | gps | local\r\n"
       "  set gps <rx> [tx] [pps]  GPS pins (rx = pin wired to GPS TX); reboot to apply\r\n"
       "  set voice on|off     PTT sends Codec2 voice to the net\r\n"
       "  set codec <rate>     Codec2 bit rate: 2400 (default), 1600 or 1200\r\n"
@@ -563,7 +564,7 @@ static void cmdSet(char* key, char* val, bool extra) {
       for (int c = 0; c < CH_COUNT; c++) {
         float f = radio::channelMHz((uint8_t)c);
         if (f + 0.0625f <= lo || f - 0.0625f >= hi) continue;
-        if (c == g_settings.channel && add) continue;  // the bench acquisition channel stays
+        if (c == g_settings.channel && add) continue;  // the time acquisition channel stays
         if (add) m[c >> 3] |= (uint8_t)(1 << (c & 7));
         else m[c >> 3] &= (uint8_t)~(1 << (c & 7));
         hit++;
@@ -665,11 +666,14 @@ static void cmdSet(char* key, char* val, bool extra) {
   } else if (!strcasecmp(key, "time")) {
     TimeMode m;
     if (!parseTimeMode(val, m)) {
-      Serial.print("time mode must be local, bench, benchmaster or gps\r\n");
+      Serial.print("time mode must be auto, gps or local\r\n");
       return;
     }
+    if (!strcasecmp(val, "bench") || !strcasecmp(val, "benchmaster"))
+      Serial.print("bench and benchmaster are now time auto: the time source is chosen by itself\r\n");
     g_settings.timeMode = m;
     timebase::reset();
+    timesrc::begin();
     if (m == TimeMode::Local && !bandIsHam(g_settings.band))
       Serial.print("note: local time on the 915 band is receive only (no fixed-channel transmit under Part 15.247)\r\n");
     rejoin = true;

@@ -213,5 +213,5 @@ Set it up as in [fhtdma-pi](https://github.com/dcmk1mr2/fhtdma-pi).
 
 Every board puts out a short pulse at the start of each slot on its "slot timing pulse"
 pin. Two boards' pulses on a two-channel scope show how well their clocks agree (the
-bench sync is normally within a few hundred microseconds). It's optional; leave it
+time beacon sync is normally within a few hundred microseconds). It's optional; leave it
 unconnected otherwise.

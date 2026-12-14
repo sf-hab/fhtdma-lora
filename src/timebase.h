@@ -1,9 +1,9 @@
 #pragma once
 #include <Arduino.h>
 
-// Network time in microseconds. In GPS mode this is UTC (Unix epoch).
-// In bench mode it is the bench master's clock. Hopping and slot timing
-// (step 2) will be computed from nowUs().
+// Network time in microseconds: UTC (Unix epoch) when it comes from GPS, else the
+// clock of the free-running node that is the net's time source (time mode auto,
+// timesrc.h). Hopping and slot timing are computed from nowUs().
 namespace timebase {
 
 void begin();
@@ -17,18 +17,27 @@ uint32_t syncAgeMs();
 int64_t lastCorrectionUs();        // last sync error against the predicted time
 int32_t ratePpb();                 // learned crystal rate error (ppb), used between syncs
 
-// Called by the bench beacon receiver: remoteUs is the master's time at
-// the moment the packet finished, localUs is our RX-done timestamp.
+// Where this node's time comes from (time mode auto; set by timesrc).
+enum class Src : uint8_t { None, Pps, Beacon, Self };
+void setSource(Src s);
+Src source();
+
+// Called by the time beacon receiver: remoteUs is the source's time at the
+// moment the packet finished, localUs is our RX-done timestamp. Used when the
+// source is Beacon.
 void syncFromBeacon(int64_t remoteUs, int64_t localUs);
 
 // Called by the GPS code: utcUs is the UTC time of the PPS edge that was
-// captured at localUs.
+// captured at localUs. Used in time mode gps, and in auto when the source is Pps;
+// always remembered for ppsFresh / ppsUtcAt.
 void syncFromPps(int64_t utcUs, int64_t localUs);
+bool ppsFresh();                   // 3+ PPS edges about 1 s apart, the last one under 1.5 s ago
+int64_t ppsUtcAt(int64_t local);   // UTC at a local time, from the last PPS edge
 
 void reset();
 // Sync quality: Acquiring until the crystal rate is learned (8 syncs), Locked,
 // Holdover when syncs stop but time is still trusted, Lost after that.
-// Reference: this node is the time source (benchmaster, local).
+// Reference: this node is the time source (free-running source in auto, or local).
 enum class Quality { None, Acquiring, Locked, Holdover, Lost, Reference };
 Quality quality();
 const char* qualityName(Quality q);

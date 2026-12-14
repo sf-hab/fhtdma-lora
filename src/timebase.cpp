@@ -1,12 +1,13 @@
 #include "timebase.h"
 #include "settings.h"
+#include "config.h"
 #include <esp_timer.h>
 
 namespace timebase {
 
 // Read from the radio task (core 0) and written from the main loop (core 1).
 //
-// Clock discipline: each sync (PPS edge or bench beacon) measures the phase
+// Clock discipline: each sync (PPS edge or time beacon) measures the phase
 // error against the predicted time. Small errors are slewed in over SLEW_US, so
 // network time never jumps; the rate error is learned from them (a frequency-
 // locked loop), so time keeps going through gaps (holdover). Errors over STEP_US
@@ -25,6 +26,13 @@ static const int64_t SLEW_US = 500000;         // small errors are spread over 0
 static const int32_t RATE_LIMIT_PPB = 100000;  // 100 ppm
 static const uint32_t MAX_OUTLIERS = 2;
 static const uint32_t LOCK_SAMPLES = 8;
+static volatile Src s_src = Src::None;
+static int64_t s_ppsUtc = 0, s_ppsLocal = -1;  // last PPS edge seen (any mode)
+static uint32_t s_ppsRun = 0;                  // edges in a row about 1 s apart
+
+void setSource(Src s) { s_src = s; }
+Src source() { return s_src; }
+static bool autoFrom(Src s) { return g_settings.timeMode == TimeMode::Auto && s_src == s; }
 
 void begin() { reset(); }
 
@@ -99,11 +107,12 @@ static void applyOffset(int64_t newOffset, int64_t local) {
 }
 
 Quality quality() {
-  if (g_settings.timeMode == TimeMode::Local || g_settings.timeMode == TimeMode::BenchMaster) return Quality::Reference;
+  if (g_settings.timeMode == TimeMode::Local || autoFrom(Src::Self)) return Quality::Reference;
   uint32_t age = syncAgeMs();
   if (age == UINT32_MAX) return Quality::None;
   if (!synced()) return Quality::Lost;
-  uint32_t nominal = g_settings.timeMode == TimeMode::Gps ? 1000 : 4480;
+  bool pps = g_settings.timeMode == TimeMode::Gps || autoFrom(Src::Pps);
+  uint32_t nominal = pps ? 1000 : (uint32_t)((int64_t)SYNC_PERIOD * SLOT_US / 1000);
   if (age > 3 * nominal) return Quality::Holdover;
   return s_rateSamples >= LOCK_SAMPLES ? Quality::Locked : Quality::Acquiring;
 }
@@ -125,14 +134,20 @@ uint32_t stepCount() { return s_steps; }
 int32_t ratePpb() { return s_ratePpb; }
 
 void syncFromBeacon(int64_t remoteUs, int64_t local) {
-  if (g_settings.timeMode != TimeMode::Bench) return;
+  if (!autoFrom(Src::Beacon)) return;
   applyOffset(remoteUs - local, local);
 }
 
 void syncFromPps(int64_t utcUs, int64_t local) {
-  if (g_settings.timeMode != TimeMode::Gps) return;
-  applyOffset(utcUs - local, local);
+  int64_t gap = local - s_ppsLocal;
+  s_ppsRun = (s_ppsLocal >= 0 && gap > 900000 && gap < 1100000) ? s_ppsRun + 1 : 1;
+  s_ppsUtc = utcUs;
+  s_ppsLocal = local;
+  if (g_settings.timeMode == TimeMode::Gps || autoFrom(Src::Pps)) applyOffset(utcUs - local, local);
 }
+
+bool ppsFresh() { return s_ppsLocal >= 0 && s_ppsRun >= 3 && localUs() - s_ppsLocal < 1500000; }
+int64_t ppsUtcAt(int64_t local) { return s_ppsUtc + (local - s_ppsLocal); }
 
 uint32_t syncAgeMs() {
   portENTER_CRITICAL(&s_mux);
@@ -147,17 +162,22 @@ int64_t lastCorrectionUs() { return s_lastCorrection; }
 bool synced() {
   switch (g_settings.timeMode) {
     case TimeMode::Local:
-    case TimeMode::BenchMaster:
       return true;
-    case TimeMode::Bench:
-      return syncAgeMs() < 25000;  // beacons every SYNC_PERIOD slots (4.5 s); rides out a master's ~10 s CW/RTTY ID
     case TimeMode::Gps:
-      // Once the crystal's rate is learned (about 30 PPS edges), keep slot
-      // timing through PPS gaps of up to 2 minutes: a few ppm of residual error
-      // is a few hundred us, well inside the G/2 = 2.5 ms budget.
-      return syncAgeMs() < (s_rateSamples >= 30 ? 120000u : 3000u);
+      break;
+    case TimeMode::Auto:
+      if (s_src == Src::Self) return true;
+      if (s_src == Src::None) return false;
+      if (s_src == Src::Beacon)
+        // Beacons every SYNC_PERIOD slots (3.8 s). Rides out a source's ~10 s CW/RTTY ID,
+        // and once the rate is learned, the gap while another node takes over as source.
+        return syncAgeMs() < (s_rateSamples >= LOCK_SAMPLES ? 60000u : 25000u);
+      break;
   }
-  return false;
+  // PPS: once the crystal's rate is learned (about 30 PPS edges), keep slot
+  // timing through PPS gaps of up to 2 minutes: a few ppm of residual error
+  // is a few hundred us, well inside the G/2 = 2.5 ms budget.
+  return syncAgeMs() < (s_rateSamples >= 30 ? 120000u : 3000u);
 }
 
 }  // namespace timebase

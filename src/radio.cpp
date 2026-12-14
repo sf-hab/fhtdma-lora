@@ -7,6 +7,7 @@
 #include "packet.h"
 #include "settings.h"
 #include "timebase.h"
+#include "timesrc.h"
 #include <RadioLib.h>
 #include <SPI.h>
 #include <esp_timer.h>
@@ -96,13 +97,45 @@ static void startRx() {
   s_state = (st == RADIOLIB_ERR_NONE) ? State::Rx : State::Idle;
 }
 
-static void tune(uint8_t ch) {
+static int configLoRa(bool boot);
+static bool s_svExclude = false;   // we sent, or heard our own net
+static int16_t setFreq(uint8_t ch) {
 #ifdef RADIO_SX1262
-  s_radio.setFrequency(channelMHz(ch), true);  // image calibrated once at boot
+  return s_radio.setFrequency(channelMHz(ch), true);  // image calibrated once at boot
 #else
-  s_radio.setFrequency(channelMHz(ch));
+  return s_radio.setFrequency(channelMHz(ch));
 #endif
-  s_curChannel = ch;
+}
+
+// Retune, checked. A failed setFrequency is retried once from standby; if that
+// fails too the radio may be anywhere, so the caller keeps the slot silent, and
+// after 3 failed retunes in a row the radio is set up again from scratch.
+static uint8_t s_tuneFailRun = 0;
+static bool tune(uint8_t ch) {
+  int16_t st = setFreq(ch);
+  if (st != RADIOLIB_ERR_NONE) {
+    s_counters.retuneRetry++;
+    s_radio.standby();
+    s_state = State::Idle;
+    st = setFreq(ch);
+  }
+  if (st == RADIOLIB_ERR_NONE) {
+    s_curChannel = ch;
+    s_tuneFailRun = 0;
+    return true;
+  }
+  s_counters.retuneFail++;
+  s_svExclude = true;  // whatever we hear says nothing about this channel
+  if (++s_tuneFailRun >= 3) {
+    s_tuneFailRun = 0;
+    s_counters.radioResets++;
+    s_state = State::Idle;
+    if (configLoRa(false) == RADIOLIB_ERR_NONE && setFreq(ch) == RADIOLIB_ERR_NONE) {
+      s_curChannel = ch;
+      return true;
+    }
+  }
+  return false;
 }
 
 // ---------------------------------------------------------------------------
@@ -119,7 +152,6 @@ static ChanStat s_chan[127];
 static uint8_t s_monNext = 0;      // fixed frequency: next channel to monitor
 static float s_svMax = -200.0f;
 static uint8_t s_svN = 0;          // samples taken this slot
-static bool s_svExclude = false;   // we sent, or heard our own net
 static bool s_svForeign = false;   // heard another net's packet
 static uint8_t s_svCh = 0;
 static const int32_t SV_AT_US[3] = {30000, 75000, 120000};
@@ -322,7 +354,7 @@ static int64_t s_asleepSlot = -1;  // slot with the radio in standby (power save
 static const uint32_t LS_QUIET_MS = 120000;
 static bool lightSleepOk() {
   if (!g_settings.powerSave || !g_settings.lightSleep || g_settings.voiceOn) return false;
-  if (g_settings.timeMode == TimeMode::Gps) return false;
+  if (g_settings.timeMode == TimeMode::Gps || timebase::source() == timebase::Src::Pps) return false;
   uint32_t now = millis(), typed = terminal::lastInputMs();
   if (now < LS_QUIET_MS) return false;
   if (typed && now - typed < LS_QUIET_MS) return false;
@@ -437,19 +469,18 @@ static void runSlotted() {
       s_radio.standby();  // stop it cleanly before retuning
       s_state = State::Idle;
     }
-    // Bench sync slots stay on the hop schedule (equal channel use, 15.247):
-    // every SYNC_PERIOD-th slot, plus the one slot per 127-slot epoch whose hop
-    // channel is the fixed channel, where unsynced nodes are listening. A managed
+    // Time sync slots (time mode auto) stay on the hop schedule (equal channel use,
+    // 15.247): every SYNC_PERIOD-th slot, plus the one slot per 127-slot epoch whose
+    // hop channel is the acquisition channel, where unsynced nodes are listening. A managed
     // net's beacon (position 0) keeps that one.
     // Fixed frequency (set freq): no hop code; the net's channel, with the home
     // channel for some beacons and sync slots (net::slotChannel).
     bool fixed = fixedFreqMode();
     uint8_t hopCh = fixed ? 0 : hopseq::channel(slot, orthMode() ? g_settings.netNum : 0);
-    bool bench = g_settings.timeMode == TimeMode::Bench || g_settings.timeMode == TimeMode::BenchMaster;
-    bool benchSync = bench && (slot % SYNC_PERIOD == 0 ||
+    bool syncSlot = g_settings.timeMode == TimeMode::Auto && (slot % SYNC_PERIOD == 0 ||
                                (!fixed && hopCh == g_settings.channel && net::position(slot) != 0));
-    if (fixed) hopCh = net::slotChannel(slot, benchSync);
-    tune(hopCh);
+    if (fixed) hopCh = net::slotChannel(slot, syncSlot);
+    bool tuned = tune(hopCh);
     startRx();
     s_svCh = hopCh;
     while (esp_timer_get_time() - pulseStart < 100) {}  // at least 100 us wide, easy to catch
@@ -459,14 +490,16 @@ static void runSlotted() {
     pendingFromQueue = false;
     pendingOwn = false;
     pendingBeacon = false;
-    if (!fixed && !hopseq::txAllowed(slot)) {
+    if (!tuned) {
+      // Retune failed: we may not be on this slot's channel, so stay silent.
+    } else if (!fixed && !hopseq::txAllowed(slot)) {
       // Adaptive hop set: a skipped channel's slot with no safe substitute
       // (dwell limit) stays silent; just listen.
-    } else if (benchSync) {
-      if (g_settings.timeMode == TimeMode::BenchMaster) {
-        // Two masters beacon in the same sync slot and can never hear each other.
-        // Listen instead in about 1 sync slot in 8 (never two in a row, so bench
-        // nodes don't lose sync) so a second master gets noticed (app.cpp).
+    } else if (syncSlot) {
+      if (timesrc::beaconing()) {
+        // Two sources beacon in the same sync slot and can never hear each other.
+        // Listen instead in about 1 sync slot in 8 (never two in a row, so
+        // followers don't lose sync) so a second source gets noticed (timesrc).
         static bool skippedLast = false;
         bool skip = !skippedLast && random(0, 8) == 0;
         skippedLast = skip;
@@ -505,7 +538,7 @@ static void runSlotted() {
       }
       // Listen before talk: if someone else is on this slot's channel right now,
       // stay quiet and keep everything for our next slot. The manager's beacon,
-      // bench sync beacons, voice and station ID are sent regardless.
+      // time sync beacons, voice and station ID are sent regardless.
       if ((use == net::SlotUse::Own || use == net::SlotUse::Borrowed || use == net::SlotUse::Scheduled) &&
           !channelClear(slotStart)) {
         use = net::SlotUse::None;  // a JOIN or DIRECTORY packet is simply sent again later
@@ -535,10 +568,10 @@ static void runSlotted() {
     txAtNet = slotStart + GUARD_US / 2;
     s_counters.slots++;
     // Power save (balloon / tracker): with nothing to send, listen only where it
-    // matters: the manager's beacon (position 0), bench sync slots, every slot of
+    // matters: the manager's beacon (position 0), time sync slots, every slot of
     // one frame in 8 (positions, directory, power reports), and the ACK window
     // after a text. A manager, or a node still joining, always listens.
-    if (g_settings.powerSave && !havePending && !benchSync && slot >= s_listenAllUntil) {
+    if (g_settings.powerSave && !havePending && !syncSlot && slot >= s_listenAllUntil) {
       net::Role r = net::role();
       bool keep = r == net::Role::Manager || r == net::Role::Joining || r == net::Role::Listen;
       int p = net::position(slot);
@@ -555,7 +588,7 @@ static void runSlotted() {
     }
     // Fixed frequency: in a free position, listen to another channel instead
     // and survey it, so the manager knows where the net could move.
-    if (fixed && !havePending && !benchSync && s_state == State::Rx && !voice::floorBusy() &&
+    if (fixed && !havePending && !syncSlot && s_state == State::Rx && !voice::floorBusy() &&
         !voice::transmitting() && net::monitorSlot(slot)) {
       int cnt = fixedChannelCount();
       uint8_t cur = net::fixedChannel();
@@ -563,8 +596,7 @@ static void runSlotted() {
         s_monNext = (uint8_t)((s_monNext + 1) % cnt);
         if (s_monNext != cur) break;
       }
-      if (s_monNext != cur) {
-        tune(s_monNext);
+      if (s_monNext != cur && tune(s_monNext)) {
         startRx();
         s_svCh = s_monNext;
         s_counters.monitorSlots++;
@@ -700,10 +732,17 @@ static void surveyDwell() {
   int idx = s_dsIdx;
   float mhz = idx < nch ? channelMHz((uint8_t)idx) : PROBE_MHZ[idx - nch];
 #ifdef RADIO_SX1262
-  s_radio.setFrequency(mhz, true);
+  int16_t st = s_radio.setFrequency(mhz, true);
 #else
-  s_radio.setFrequency(mhz);
+  int16_t st = s_radio.setFrequency(mhz);
 #endif
+  if (st != RADIOLIB_ERR_NONE) {  // not on that frequency: skip this reading
+    s_counters.retuneFail++;
+    s_radio.standby();
+    s_state = State::Idle;
+    s_dsIdx = idx + 1;
+    return;
+  }
   s_curChannel = idx < nch ? (uint8_t)idx : g_settings.channel;
   startRx();
   int32_t r[DS_SAMPLES];

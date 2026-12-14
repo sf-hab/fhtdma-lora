@@ -14,7 +14,7 @@ static void defaults() {
   g_settings.nodeId = 1;
   g_settings.channel = CH_DEFAULT;
   g_settings.powerDbm = LORA_POWER_DEFAULT;
-  g_settings.timeMode = TimeMode::Bench;  // listen for a bench master; never transmits unslotted
+  g_settings.timeMode = TimeMode::Auto;  // GPS if locked, else follow or become a time source
   g_settings.testIntervalMs = 1000;
   g_settings.slots = 8;
   g_settings.hop = true;
@@ -175,7 +175,7 @@ void settingsLoad() {
   if (g_settings.channel >= CH_COUNT) g_settings.channel = CH_DEFAULT;
   if (g_settings.nodeId == 255) g_settings.nodeId = 1;
   if (g_settings.powerDbm < LORA_POWER_MIN || g_settings.powerDbm > LORA_POWER_MAX) g_settings.powerDbm = LORA_POWER_DEFAULT;
-  if ((uint8_t)g_settings.timeMode > (uint8_t)TimeMode::Gps) g_settings.timeMode = TimeMode::Bench;
+  if (g_settings.timeMode != TimeMode::Local && g_settings.timeMode != TimeMode::Gps) g_settings.timeMode = TimeMode::Auto;
   if (g_settings.testIntervalMs < 200) g_settings.testIntervalMs = 1000;
   if (g_settings.slots < 2 || g_settings.slots > 256) g_settings.slots = 8;
   if ((uint8_t)g_settings.netMode > 1) g_settings.netMode = NetMode::Managed;
@@ -338,16 +338,16 @@ bool myCallIsSet() { return g_settings.name[0] && looksLikeCall(g_settings.name)
 const char* timeModeName(TimeMode m) {
   switch (m) {
     case TimeMode::Local: return "local";
-    case TimeMode::Bench: return "bench";
-    case TimeMode::BenchMaster: return "benchmaster";
+    case TimeMode::Auto: return "auto";
     case TimeMode::Gps: return "gps";
   }
   return "?";
 }
 
 bool parseTimeMode(const char* s, TimeMode& out) {
-  for (uint8_t i = 0; i <= (uint8_t)TimeMode::Gps; i++) {
-    if (strcasecmp(s, timeModeName((TimeMode)i)) == 0) { out = (TimeMode)i; return true; }
-  }
-  return false;
+  if (!strcasecmp(s, "local")) out = TimeMode::Local;
+  else if (!strcasecmp(s, "gps")) out = TimeMode::Gps;
+  else if (!strcasecmp(s, "auto") || !strcasecmp(s, "bench") || !strcasecmp(s, "benchmaster")) out = TimeMode::Auto;
+  else return false;
+  return true;
 }

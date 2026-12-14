@@ -1,7 +1,7 @@
 #pragma once
 #include <Arduino.h>
 
-// Message handling: text, test mode, bench beacons, per-node statistics.
+// Message handling: text, test mode, time beacons, per-node statistics.
 namespace app {
 
 void begin();

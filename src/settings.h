@@ -2,10 +2,9 @@
 #include <Arduino.h>
 
 enum class TimeMode : uint8_t {
-  Local = 0,        // free-running ESP32 clock, no sync
-  Bench = 1,        // follow beacons from a bench master (no GPS needed)
-  BenchMaster = 2,  // be the bench time reference and send beacons
-  Gps = 3,          // GPS NMEA time disciplined by PPS
+  Local = 0,  // free-running ESP32 clock, no sync, no slots
+  Auto = 1,   // own GPS (PPS) if locked, else the best time beacon heard, else be the source (timesrc.h)
+  Gps = 3,    // own GPS NMEA time disciplined by PPS only (2 is unused: loads as auto)
 };
 
 enum class NetMode : uint8_t {
@@ -28,7 +27,7 @@ struct Settings {
   char hopGroup[11];      // orthogonal mode: shared group call seeds the hops ("" = independent)
   uint8_t netNum;         // orthogonal mode: this net's number in the group, 0-9 (12 channels apart)
   uint8_t nodeId;         // 0..N-1 (slot owner id)
-  uint8_t channel;        // 0..126: channel when not hopping, and the bench sync channel
+  uint8_t channel;        // 0..126: channel when not hopping, and the time acquisition channel
   uint16_t slots;         // N, slots per frame (2..256)
   bool hop;               // TDMA + frequency hopping on/off
   int8_t powerDbm;

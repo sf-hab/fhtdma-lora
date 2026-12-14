@@ -23,7 +23,7 @@ GPS may be unpowered. No audio pins are assigned on the T-Beam yet, so voice is 
 ```
 set mycall <CALL>    your own call sign: no transmitting on 70cm without it
 set call <NETCALL>   net call sign, the same on every node of the net
-set time gps         (built-in GPS with PPS) or keep bench + one benchmaster
+set time auto        (default: uses the built-in GPS when it has a fix)
 set power 10         or what you need; 70cm is not limited to 15.247 power
 ```
 

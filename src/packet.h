@@ -14,7 +14,7 @@
 enum PktType : uint8_t {
   PKT_TEXT = 1,    // text message ("@CALL ..." = directed), acknowledged with PKT_ACK
   PKT_TEST = 2,    // test-mode ping: int64 time stamp + filler to 48 bytes
-  PKT_BEACON = 3,  // bench time beacon: int64 time stamp
+  PKT_BEACON = 3,  // time beacon (time mode auto): stamp, source kind and ID (timesrc.h)
   PKT_NET = 4,     // net manager beacon in slot 0: N, S0, slot map chunk, deputies, join ack
   PKT_JOIN = 5,    // join request in a free slot: permanent ID, name (src = 0xFF)
   PKT_DIR = 6,     // directory: up to 3 x (permanent ID, short address, name)

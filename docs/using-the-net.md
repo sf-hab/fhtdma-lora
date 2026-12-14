@@ -7,7 +7,7 @@ Voice, position reports, texts, busy channels and blocks, fixed-frequency nets, 
 ## Voice (Heltec V3)
 
 Hold PTT and talk. The talker gets the floor: it sends a voice packet in every slot
-except the net manager's beacon slot (and the bench sync slots in bench time mode).
+except the net manager's beacon slot and the time beacon slots.
 Everyone else stays off the air while voice is heard and plays it through the
 MAX98357A. When PTT is released the talker flushes what's queued and normal traffic
 resumes. If someone is already talking, PTT prints "Channel busy" and waits. A talker
@@ -20,11 +20,9 @@ released. If a talker vanishes mid-transmission, listeners free the floor after 
 | 1600   | 8 bytes, 40 ms | up to 6 frames, 48 bytes | |
 | 1200   | 6 bytes, 40 ms | up to 8 frames, 48 bytes | lower quality |
 
-Codec2 3200 isn't offered: its packets don't fit a 120 ms slot with room to catch up.
-
 **Rate step-down.** A packet at 2400 carries up to 160 ms of audio, so 2400 keeps up
 while the talker gets at least 3 slots in 4. In a very small managed net (N = 4 gives the
-beacon every 4th slot) with bench sync slots it can't. At PTT the node works out its share
+beacon every 4th slot) with time beacon slots it can't. At PTT the node works out its share
 of slots and, if `set codec` can't keep up, talks at the next lower rate that can and
 prints `! Codec2 2400 can't keep up with N=4 (72% of slots): using 1600 for now`. The
 setting itself is kept, so 2400 comes back once N grows (N = 5 or more is enough).
@@ -41,7 +39,7 @@ sent during a long talk isn't given up before the window comes round.
 Codec mode and frame count ride in the packet header's flags byte, so listeners
 follow whatever the talker sends. Playback starts with about 210 ms buffered, so
 mouth-to-ear delay is roughly 300-400 ms. The net manager doesn't free silent nodes'
-slots while voice is active. Voice needs hop on and time sync (bench or gps).
+slots while voice is active. Voice needs hop on and time sync (time auto or gps).
 
 Commands: `set voice on|off`, `set codec 2400|1600|1200`, and `status` shows voice
 counters (packets, lost, encode/decode time). `audio gain` sets playback volume.
@@ -173,7 +171,7 @@ map 0         10        20        30  ...
 
 Listen before talk: about 1.5 ms into each slot it may send in, a node reads the channel
 once more. If it is above `set lbt` (default -90 dBm), it stays quiet and keeps the packet
-for its next slot (`scan` and `stats` count these). The manager's beacon, bench sync beacons,
+for its next slot (`scan` and `stats` count these). The manager's beacon, time beacons,
 voice and station ID are sent regardless, so the net's timing doesn't depend on a quiet band.
 `set lbt off` disables it, `set survey off` stops the measuring. To map where a band is busy
 while driving around, see the drive survey in [noise-survey.md](noise-survey.md).
@@ -185,7 +183,7 @@ The manager looks at its survey every minute and skips channels that were busy i
 set rides in the beacons (9 extra bytes, a quarter of the set in each, so the whole set
 takes four frames) and takes effect a few frames later at an epoch
 boundary, so all members switch together; `scan` and `status` show it. Skipped channels get
-a fresh look after 30 minutes. The bench acquisition channel (`set ch`) is never skipped,
+a fresh look after 30 minutes. The time acquisition channel (`set ch`) is never skipped,
 and 70 cm (10 frequencies) never adapts. `set hopadapt off` keeps all 127 channels.
 
 How it stays inside Part 15.247:
@@ -244,7 +242,7 @@ channels are left out with them. Blocks spread to the whole net in the beacon li
 busy-channel set and take effect a few frames later; a member's own `set block` only counts
 if it becomes manager, so set the same blocks on the manager and its deputies. In static
 mode (no manager) every node applies its own blocks: set the same on all of them. Blocks
-work with `set hopadapt off` too. The bench acquisition channel (`set ch`) can't be blocked.
+work with `set hopadapt off` too. The time acquisition channel (`set ch`) can't be blocked.
 
 - **70cm:** blocking a frequency leaves out every logical channel on it; at most 2 of the 10
   frequencies can be blocked. See the 70cm example below.
@@ -307,7 +305,7 @@ by giving them different home channels.
 
 **Home channel.** The frequency you set is the net's home. A node starting up, or one that
 has lost the net, listens there. While the net is on another channel, the manager still
-sends a beacon on the home channel about every 5 seconds (in its own slot), and 1 bench sync
+sends a beacon on the home channel about every 5 seconds (in its own slot), and 1 time beacon
 slot in 4 goes out there, so newcomers and lost nodes find the net and follow it.
 
 **Monitoring.** In managed nets, a node uses slots that nobody owns to listen on the other
@@ -390,7 +388,7 @@ As with SF, every node of the net must use the same bandwidth. SX1262 boards onl
 
 - **Radio:** in slots where it has nothing to send, the radio goes to standby instead of
   listening (SX1262 about 0.6 mA instead of about 5 mA, SX1276 1.6 instead of about 11 mA).
-  It still listens to the manager's beacon (position 0) and bench sync slots, so it stays
+  It still listens to the manager's beacon (position 0) and time beacon slots, so it stays
   in time and in the net. It also hears every slot of one frame in 8 (positions, the
   directory, power reports) and every slot for two frames after it sends a text, for the
   acknowledgements. A manager, or a node still joining, always listens. `status` shows the
@@ -407,7 +405,7 @@ As with SF, every node of the net must use the same bandwidth. SX1262 boards onl
   power save is switched off. `status` shows whether it is on.
 - **Light sleep (opt in):** `set lightsleep on` lets the whole ESP32 sleep in the slots
   where the radio is in standby, waking 4 ms before the next slot. The clock keeps running
-  from the chip's RTC oscillator during sleep, so bench time may need its slewing to absorb
+  from the chip's RTC oscillator during sleep, so time from beacons may need its slewing to absorb
   a little drift. Rules:
   - not in `set time gps` (the PPS edge has to be timed by a running CPU), not with voice on,
     not while anyone talks;
