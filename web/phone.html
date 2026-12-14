@@ -141,6 +141,7 @@ dialog::backdrop{background:#0008}
       <button id="kMon">Monitor<small id="kMonS">on/off</small></button>
       <button data-c="stats reset">Stats<small>reset</small></button>
       <button data-c="scan all">Scan<small>all channels</small></button>
+      <button id="kSurv">Survey<small id="kSurvS">noise drive: off</small></button>
       <button id="kBoot">Reboot<small>restart board</small></button>
     </div>
     <div class="lab">Any command</div>
@@ -155,6 +156,7 @@ dialog::backdrop{background:#0008}
       <button id="bSave" class="sm">Save</button>
       <button id="bCopy" class="sm">Copy</button>
       <button id="bClear" class="sm">Clear</button>
+      <button id="bCsv" class="sm">Survey CSV</button>
       <label class="ck"><input type="checkbox" id="follow" checked> Follow</label>
       <label class="ck"><input type="checkbox" id="stamp" checked> Times</label>
       <label class="ck"><input type="checkbox" id="wake"> Screen on</label>
@@ -303,12 +305,18 @@ class DemoLink {
       else if (l === 'gps') out = 'GPS bytes rx: 52311  sentences ok: 803  checksum fail: 0\r\nUTC:  2026-12-11 01:02:03\r\nFix:  yes  lat 37.123456  lon -122.123456  alt 41.0 m\r\nSats: 9  HDOP: 0.9\r\nPPS:  412 pulses, last 220 ms ago\r\n';
       else if (l === 'text') { this.mode = 'text'; out = 'Text mode. Messages go to all nodes in net W6NET (max 200 chars).\r\nTo address one node, start with @ and its call sign, e.g. @W6MRR-2 hello\r\nEach text is acknowledged; you see who heard it. Type exit to leave.\r\n'; }
       else if (/^set monitor (on|off)$/.test(l)) out = `Texts addressed to other nodes (@CALL): ${l.endsWith('on') ? 'shown' : 'hidden'}\r\n`;
+      else if (/^survey on/.test(l)) {
+        out = '# drive survey: 127 channels 902.3-927.5 MHz + out-of-band probes (cell 871-892, paging 929-932 MHz), a row every 5 s, busy above -90 dBm.\r\n# Not transmitting meanwhile (this node is off the net). survey off to stop.\r\nuptime_s,utc,lat,lon,alt_m,speed_kmh,sats,sweeps,floor_dbm,floor_min_dbm,floor_max_dbm,avg_dbm,peak_dbm,busy_ch,channels,busy_pct,worst_mhz,worst_avg_dbm,cell_dbm,paging_dbm\r\n';
+        clearInterval(this.sv); let n = 0;
+        this.sv = setInterval(() => { n++; const f = (-112 + 6 * Math.sin(n / 4)).toFixed(1); this.async(`${600 + 5 * n},2026-12-11T21:${String(n % 60).padStart(2, '0')}:00Z,${(37.4 + n * 0.0004).toFixed(6)},-122.100000,30,48,9,3,${f},${(f - 3).toFixed(1)},${(+f + 9).toFixed(1)},${(+f + 1).toFixed(1)},-71.0,${n % 7},127,${((n % 7) * 0.8).toFixed(1)},915.100,${(+f + 9).toFixed(1)},-58.0,-63.5`); }, 5000);
+      }
+      else if (l === 'survey off') { clearInterval(this.sv); out = '# drive survey off after some rows; back on the net.\r\n'; }
       else if (/^test (on|off)$/.test(l)) out = l.endsWith('on') ? "Test mode on. Type 'test off' to stop, 'stats' for a summary.\r\n" : 'Test mode off.\r\n';
       else out = `(demo node: '${l}' is not simulated)\r\n`;
       this.emit(out + (this.mode === 'text' ? 'text> ' : '> '));
     }
   }
-  async close() { clearInterval(this.timer); }
+  async close() { clearInterval(this.timer); clearInterval(this.sv); }
 }
 
 /* ---------- state ---------- */
@@ -319,6 +327,8 @@ let capture = null;            // lines of the reply to the last command
 let whoRows = null, gpsRows = null;
 let nodes = [], myCall = '', monitor = null, test = null, unread = 0;
 const msgs = [];
+// Drive survey (`survey on`): its CSV rows, kept apart from the log so they are never trimmed.
+const surv = { on: null, header: '', rows: [] };
 
 function setMode(m) {
   mode = m;
@@ -382,6 +392,11 @@ function parse(l) {
     if (m) { gpsRows.push([m[1], m[2]]); if (m[1] === 'PPS') { drawGps(gpsRows); gpsRows = null; } }
     else if (/^\s+No data from GPS/.test(l)) gpsRows.push(['Note', l.trim()]);
   }
+  // drive survey CSV
+  if (/^uptime_s,/.test(l)) { if (l !== surv.header) { surv.header = l; surv.rows = []; } surv.on = true; drawModes(); return; }
+  if (surv.header && /^\d+,/.test(l)) { surv.rows.push(l); drawModes(); return; }
+  if (/^# drive survey off/.test(l) || /^Drive survey (off|is off)/.test(l)) { surv.on = false; drawModes(); }
+  if (/^Drive survey on:/.test(l)) { surv.on = true; drawModes(); }
   // modes
   if ((m = l.match(/^Texts addressed to other nodes \(@CALL\): (shown|hidden)/))) { monitor = m[1] === 'shown'; drawModes(); }
   if (/^Test mode on/.test(l)) { test = true; drawModes(); }
@@ -437,6 +452,8 @@ function drawModes() {
   $('kMon').classList.toggle('act', !!monitor);
   $('kTestS').textContent = test == null ? 'on/off' : test ? 'on: pinging' : 'off';
   $('kTest').classList.toggle('act', !!test);
+  $('kSurvS').textContent = surv.on ? `on: ${surv.rows.length} rows` : surv.rows.length ? `off: ${surv.rows.length} rows kept` : 'noise drive: off';
+  $('kSurv').classList.toggle('act', !!surv.on);
 }
 function addMsg(x) {
   x.t = new Date();
@@ -543,6 +560,14 @@ $('bGps').onclick = () => cmd('gps');
 $('kText').onclick = () => { if (!link) return showErr('Connect to a node first.'); queue(async () => { if (mode === 'text') { await sendRaw('exit\r'); await waitMode('cmd'); } else { await sendRaw('text\r'); await waitMode('text'); } }); };
 $('kMon').onclick = () => cmd('set monitor ' + (monitor ? 'off' : 'on'));
 $('kTest').onclick = () => cmd('test ' + (test ? 'off' : 'on'));
+$('kSurv').onclick = async () => {
+  if (surv.on) return cmd('survey off');
+  if (surv.rows.length && await ask(`Start a new survey? The ${surv.rows.length} rows not saved yet are dropped (Log > Survey CSV saves them).`, ['Start', 'Cancel'], 0) !== 0) return;
+  surv.header = ''; surv.rows = [];
+  // The node stops transmitting while it surveys; keep the screen on so the phone keeps logging.
+  if (!$('wake').checked) { $('wake').checked = true; $('wake').onchange({ target: $('wake') }); }
+  cmd('survey on');
+};
 $('kBoot').onclick = async () => { if (await ask('Restart the board?', ['Reboot', 'Cancel'], 0) === 0) cmd('reboot'); };
 $('bRaw').onclick = () => { const c = $('raw').value.trim(); if (c) { cmd(c); $('raw').value = ''; } };
 $('raw').onkeydown = e => { if (e.key === 'Enter') $('bRaw').onclick(); };
@@ -556,13 +581,19 @@ $('nodes').onclick = e => {
 let whoTimer = null;
 $('autoWho').onchange = e => { clearInterval(whoTimer); if (e.target.checked) whoTimer = setInterval(() => { if (link && mode === 'cmd') cmd('who', false); }, 30000); };
 
-$('bSave').onclick = () => {
+function download(text, type, name) {
   const d = new Date(), p = n => String(n).padStart(2, '0');
   const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([logText()], { type: 'text/plain' }));
-  a.download = `fhtdma-log-${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}.txt`;
+  a.href = URL.createObjectURL(new Blob([text], { type }));
+  a.download = `${name}-${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}`;
+  a.download += type === 'text/csv' ? '.csv' : '.txt';
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+$('bSave').onclick = () => download(logText(), 'text/plain', 'fhtdma-log');
+$('bCsv').onclick = () => {
+  if (!surv.rows.length) { ask('No survey rows yet. Start one with Commands > Survey.', ['OK'], 0); return; }
+  download(surv.header + '\n' + surv.rows.join('\n') + '\n', 'text/csv', 'fhtdma-survey');
 };
 $('bCopy').onclick = async () => { try { await navigator.clipboard.writeText(logText()); $('bCopy').textContent = 'Copied'; } catch (e) { $('bCopy').textContent = 'Copy failed'; } setTimeout(() => $('bCopy').textContent = 'Copy', 1500); };
 $('bClear').onclick = () => { logLines.length = 0; drawLog(); };
