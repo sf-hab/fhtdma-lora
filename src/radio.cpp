@@ -154,7 +154,9 @@ static float s_svMax = -200.0f;
 static uint8_t s_svN = 0;          // samples taken this slot
 static bool s_svForeign = false;   // heard another net's packet
 static uint8_t s_svCh = 0;
-static const int32_t SV_AT_US[3] = {30000, 75000, 120000};
+// Readings at 1/4, 5/8 and 7/8 of the slot: all inside it, where another
+// user's packet would be on the air.
+static const int32_t SV_AT_US[3] = {SLOT_US / 4, SLOT_US * 5 / 8, SLOT_US * 7 / 8};
 
 static float instRssi() {
 #ifdef RADIO_SX1262
@@ -183,7 +185,12 @@ static bool channelClear(int64_t slotStartNet) {
   return false;
 }
 
-static void surveyCommit() {
+static void surveyCommit(bool slotEnded = true) {
+  if (slotEnded && s_hopping && g_settings.survey) {
+    if (!s_svN) s_counters.svNoReading++;
+    else if (s_svExclude) s_counters.svOwnNet++;
+    else s_counters.svMeasured++;
+  }
   if (s_svN && !s_svExclude && s_svCh < 127) {
     // 70 cm: hop channels share 10 frequencies, so count by frequency.
     ChanStat& c = s_chan[g_settings.band == Band::Ham70 ? s_svCh % CH70_COUNT : s_svCh];
@@ -690,7 +697,7 @@ static void enterSurvey() {
   xQueueReset(s_txQueue);
   s_hopping = false;
   s_curSlot = -1;
-  surveyCommit();  // drop the idle-time survey's unfinished slot
+  surveyCommit(false);  // drop the idle-time survey's unfinished slot
   // Part 97: the survey sends nothing, so give the end-of-traffic ID now.
   if (bandIsHam(g_settings.band) && s_txSinceId && myCallIsSet()) {
     if (g_settings.stationId != StationId::Lora) {

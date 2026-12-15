@@ -73,6 +73,9 @@ struct Counters {
   uint32_t retuneRetry;   // setFrequency failed once (retried from standby)
   uint32_t retuneFail;    // failed again: slot kept silent
   uint32_t radioResets;   // 3 failed retunes in a row: radio set up again
+  uint32_t svMeasured;    // scan survey: slots measured
+  uint32_t svOwnNet;      // slots not counted: we sent, heard our own net, or a retune failed
+  uint32_t svNoReading;   // slots not counted: radio wasn't listening (no RSSI reading)
 };
 
 // Idle-time survey of each hop channel (slots where our net was quiet).
