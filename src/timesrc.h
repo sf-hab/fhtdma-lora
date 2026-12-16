@@ -14,10 +14,17 @@
 //   - following one that goes quiet for 25 s holds its time and, after a random
 //     wait of up to 15 s, takes over as the free-running source, so the net
 //     keeps the same time.
-// A free-running source that hears a better source gives way. A follower that
-// gets its own GPS while the net runs on free-running time announces UTC in two
-// beacons in its own slots, then everyone moves to UTC (one time step and
-// rejoin for the whole net).
+// A free-running source that hears a better source gives way. The net moves
+// from free-running time to UTC by a GPS handover (one time step and rejoin
+// for the whole net):
+//   - a follower that gets its own GPS announces UTC in two beacons in its own
+//     slots; the free-running source passes that on in its next 3 time beacons,
+//     so nodes out of range of the GPS node step too;
+//   - the free-running source itself announces UTC in its next 4 time beacons
+//     when its own GPS locks, then switches;
+//   - a node with a GPS fix at start still listens for `set listen` seconds,
+//     so it joins a running free-running net and hands it over instead of
+//     starting a separate one.
 //
 // Beacon payload: int64 time stamp (filled in at TX), kind, permanent ID (4),
 // int64 offset to add to the stamp (UTC minus net time in a GPS handover, else 0).

@@ -21,8 +21,17 @@ static uint8_t s_addr = 0xFF;
 static uint32_t s_heardMs = 0;
 static uint32_t s_takeoverAt = 0;    // follower: become the source at this time (0 = not planned)
 static uint32_t s_betterGpsMs = 0;   // Gps: a better GPS source heard (we stay quiet)
-static volatile int s_handoverLeft = 0;
+static volatile int s_handoverLeft = 0;   // own GPS handover: beacons still to send
 static volatile bool s_handoverDone = false;
+static const int HANDOVER_OWN = 2;     // follower: handover beacons in its own slots
+static const int HANDOVER_SOURCE = 4;  // free-running source: in its time beacons (sync slots)
+static const int HANDOVER_RELAY = 3;   // free-running source passing on another node's handover
+// Free-running source relaying another node's GPS handover to everyone that follows it.
+static volatile int s_relayLeft = 0;
+static volatile bool s_relayDone = false;
+static uint32_t s_relayId = 0;
+static uint8_t s_relayAddr = 0xFF;
+static int64_t s_relayDelta = 0;      // UTC minus our net time
 static uint32_t s_steps = 0;
 
 static uint32_t myId() { return net::permId(); }
@@ -42,6 +51,8 @@ void begin() {
   s_betterGpsMs = 0;
   s_handoverLeft = 0;
   s_handoverDone = false;
+  s_relayLeft = 0;
+  s_relayDone = false;
   timebase::setSource(timebase::Src::None);
 }
 
@@ -71,6 +82,10 @@ static void goFree(const char* why) {
   timebase::setSource(timebase::Src::Self);  // keeps the time we have
   s_st = St::Free;
   s_takeoverAt = 0;
+  s_handoverLeft = 0;
+  s_handoverDone = false;
+  s_relayLeft = 0;
+  s_relayDone = false;
   terminal::printAsync("* %s: this node is the net's time source (free-running), sending time beacons", why);
 }
 
@@ -87,8 +102,25 @@ static void follow(uint8_t kind, uint32_t id, uint8_t addr, int64_t remote, int6
   s_addr = addr;
   s_heardMs = millis() ? millis() : 1;
   s_takeoverAt = 0;
+  s_handoverLeft = 0;
+  s_handoverDone = false;
+  s_relayLeft = 0;
+  s_relayDone = false;
   terminal::printAsync("* Time from %s (%s, ID %08lX)%s", net::nodeLabel(addr), kindName(kind), (unsigned long)id, why);
   if (step && had) stepped("new time source");
+}
+
+// Our own handover beacons are out: move to our GPS time (UTC). The net has
+// stepped to it already on our beacons, so this is one step for everyone.
+static void finishHandover() {
+  timebase::reset();
+  timebase::setSource(timebase::Src::Pps);
+  s_st = St::Gps;
+  s_handoverLeft = 0;
+  s_handoverDone = false;
+  s_takeoverAt = 0;
+  terminal::printAsync("* Net moved to this node's GPS time (UTC)");
+  stepped("handover to GPS time");
 }
 
 void loop() {
@@ -97,23 +129,22 @@ void loop() {
   bool havePps = pps();
   switch (s_st) {
     case St::Listen:
-      if (havePps) goGps();
-      else if (now - s_startMs >= (uint32_t)g_settings.listenSec * 1000u + (uint32_t)random(0, 3000)) goFree("No time source heard");
+      // Even with a GPS fix, listen first: a net already running on free-running
+      // time is joined and then handed over to GPS time, not split off.
+      if (now - s_startMs >= (uint32_t)g_settings.listenSec * 1000u + (havePps ? 0u : (uint32_t)random(0, 3000))) {
+        if (havePps) goGps();
+        else goFree("No time source heard");
+      }
       break;
     case St::Follow:
       if (s_handoverDone) {
-        timebase::reset();
-        timebase::setSource(timebase::Src::Pps);
-        s_st = St::Gps;
-        s_handoverDone = false;
-        terminal::printAsync("* Net moved to this node's GPS time (UTC)");
-        stepped("handover to GPS time");
+        finishHandover();
         break;
       }
       if (havePps) {
         if (s_kind == KIND_GPS) { goGps(); break; }  // same UTC: no step
         if (!s_handoverLeft) {
-          s_handoverLeft = 2;
+          s_handoverLeft = HANDOVER_OWN;
           terminal::printAsync("* GPS locked while the net runs on free-running time: announcing UTC in my next slots");
         }
       } else {
@@ -132,7 +163,24 @@ void loop() {
       if (!havePps && !timebase::synced()) goFree("GPS time lost");
       break;
     case St::Free:
-      if (havePps) goGps();
+      if (s_relayDone) {  // passed on another node's handover: follow it, on its time
+        int64_t local = timebase::localUs();
+        s_relayDone = false;
+        follow(KIND_GPS, s_relayId, s_relayAddr, timebase::toNetwork(local) + s_relayDelta, local, ", handover passed on");
+        break;
+      }
+      if (s_handoverDone) {
+        finishHandover();
+        break;
+      }
+      // Our own GPS locked while we are the net's source: announce UTC in our
+      // next time beacons so the whole net steps with us, then switch.
+      if (havePps && !s_relayLeft && !s_handoverLeft) {
+        s_handoverLeft = HANDOVER_SOURCE;
+        terminal::printAsync("* GPS locked on the net's time source: announcing UTC in the next %d time beacons", HANDOVER_SOURCE);
+      } else if (!havePps && s_handoverLeft && !s_handoverDone) {
+        s_handoverLeft = 0;  // GPS went again: stay free-running
+      }
       break;
   }
 }
@@ -152,6 +200,17 @@ void onBeacon(uint8_t srcAddr, const uint8_t* p, size_t plen, int64_t rxLocal) {
       if (kind == KIND_GPS && better(kind, id, KIND_GPS, myId())) s_betterGpsMs = now;
       break;  // a free-running source gives way to us
     case St::Free:
+      if (s_relayLeft || s_relayDone || s_handoverLeft || s_handoverDone) break;  // a handover is under way
+      if (kind == KIND_GPS && plen >= PAYLOAD_LEN && getI64(p + 13) != 0) {
+        // Another node's GPS handover. Nodes that can't hear it still follow us,
+        // so pass it on in our next time beacons before stepping ourselves.
+        s_relayId = id;
+        s_relayAddr = srcAddr;
+        s_relayDelta = remote - timebase::toNetwork(rxLocal);
+        s_relayLeft = HANDOVER_RELAY;
+        terminal::printAsync("* GPS handover from %s: passing it on in the next %d time beacons", net::nodeLabel(srcAddr), HANDOVER_RELAY);
+        break;
+      }
       if (better(kind, id, KIND_FREE, myId())) follow(kind, id, srcAddr, remote, rxLocal, ", giving way");
       break;
     case St::Follow:
@@ -177,8 +236,12 @@ void onBeacon(uint8_t srcAddr, const uint8_t* p, size_t plen, int64_t rxLocal) {
 
 size_t buildPayload(uint8_t* p, bool handover) {
   memset(p, 0, PAYLOAD_LEN);
-  uint32_t id = myId();
-  p[8] = handover ? KIND_GPS : myKind();
+  // The free-running source carries handovers in its ordinary time beacons.
+  bool free = s_st == St::Free;
+  bool relay = !handover && free && s_relayLeft > 0;
+  if (!handover && !relay && free && s_handoverLeft > 0) handover = true;
+  uint32_t id = relay ? s_relayId : myId();
+  p[8] = (handover || relay) ? KIND_GPS : myKind();
   p[9] = (uint8_t)id;
   p[10] = (uint8_t)(id >> 8);
   p[11] = (uint8_t)(id >> 16);
@@ -187,6 +250,9 @@ size_t buildPayload(uint8_t* p, bool handover) {
     int64_t local = timebase::localUs();
     putI64(p + 13, timebase::ppsUtcAt(local) - timebase::toNetwork(local));
     if (s_handoverLeft > 0 && --s_handoverLeft == 0) s_handoverDone = true;
+  } else if (relay) {
+    putI64(p + 13, s_relayDelta);
+    if (--s_relayLeft == 0) s_relayDone = true;
   }
   return PAYLOAD_LEN;
 }
@@ -207,7 +273,10 @@ const char* stateName() {
     case St::Listen: return "listening for a time source";
     case St::Follow: return "following";
     case St::Gps: return beaconing() ? "own GPS, time source" : "own GPS (a better GPS source sends the beacons)";
-    case St::Free: return "time source (free-running)";
+    case St::Free:
+      if (s_relayLeft || s_relayDone) return "time source (free-running), passing on a GPS handover";
+      if (s_handoverLeft || s_handoverDone) return "time source (free-running), handing the net over to its GPS time";
+      return "time source (free-running)";
   }
   return "?";
 }

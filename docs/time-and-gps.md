@@ -17,7 +17,9 @@ Every node of a net needs the same time to within a millisecond or so, because s
 free-running one, and between two of the same kind the lower permanent ID wins.
 
 - A node with a GPS fix and steady PPS uses its own GPS, which gives UTC. If no better GPS
-  source is heard, it sends time beacons, so nodes without GPS can follow it.
+  source is heard, it sends time beacons, so nodes without GPS can follow it. At start it
+  still listens for `set listen` seconds first, so it joins a net that is already running
+  (and then hands it over to UTC, below) instead of starting a second one.
 - A node without GPS follows the best source whose beacons it hears.
 - A node that hears no source within `set listen` seconds (default 20) after start becomes
   the time source itself, running on its own crystal (free-running).
@@ -25,9 +27,15 @@ free-running one, and between two of the same kind the lower permanent ID wins.
 - If the source goes quiet for 25 s, its followers keep their time (holdover). After a
   random wait of up to 15 s, one of them takes over as the source with that same time,
   so the net carries on.
-- If a node gets its own GPS fix while the net runs on free-running time, it sends UTC
-  in two time beacons in its own slots, then the whole net moves to UTC. This is one time
-  step: every node rejoins the net once (about half a minute).
+- The net moves from free-running time to UTC by a GPS handover, so it doesn't matter
+  that nodes came up before any GPS locked:
+  - a node that gets its own GPS fix sends UTC in two time beacons in its own slots, and
+    the free-running source passes that on in its next 3 time beacons, so nodes out of
+    range of the GPS node step too;
+  - if the free-running source itself gets the fix, it sends UTC in its next 4 time
+    beacons, then switches.
+
+  This is one time step: every node rejoins the net once (about half a minute).
 
 `status` shows the choice on the `Time src:` line: following which node, own GPS (and
 whether it sends the beacons), or time source (free-running). The `Time mode:` line shows
