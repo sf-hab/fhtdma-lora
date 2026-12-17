@@ -276,6 +276,9 @@ static void startTx(TxItem& it) {
 }
 
 static volatile bool s_inSurvey = false;
+static volatile bool s_scouting = false;
+static volatile uint32_t s_scoutMs = 0;    // wanted: scout this long (0 = no)
+static int64_t s_scoutUntil = 0;            // local us
 
 static void handleIrq() {
   if (!s_irq) return;
@@ -309,6 +312,7 @@ static void handleIrq() {
     it.info.rxDoneLocalUs = t;
     it.info.slot = s_hopping ? s_curSlot : -1;
     it.info.channel = s_curChannel;
+    it.info.scout = s_scouting;
     startRx();
     if (st == RADIOLIB_ERR_NONE) {
       s_counters.rxOk++;
@@ -787,6 +791,39 @@ static void surveyDwell() {
   vTaskDelay(1);  // let core 0's idle task run between dwells
 }
 
+void startScout(uint32_t ms) {
+  s_scoutMs = ms;
+  if (s_task) xTaskNotifyGive(s_task);
+}
+bool scouting() { return s_scouting || s_scoutMs; }
+
+// Radio task: one pass of scouting. Returns false once the scout is over.
+static bool runScout() {
+  if (!s_scouting) {
+    if (s_state == State::Tx) waitTxDone(300);
+    if (s_state == State::Tx) {
+      s_radio.standby();
+      s_state = State::Idle;
+      digitalWrite(PIN_LED, LED_OFF);
+    }
+    surveyCommit(false);
+    s_hopping = false;  // the slot schedule retunes when we come back
+    s_curSlot = -1;
+    s_scoutUntil = timebase::localUs() + (int64_t)s_scoutMs * 1000;
+    s_scoutMs = 0;
+    s_scouting = true;
+    tune(g_settings.channel);
+    startRx();
+  }
+  if (timebase::localUs() >= s_scoutUntil) {
+    s_scouting = false;
+    return false;
+  }
+  if (s_state == State::Idle) startRx();
+  ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(5));
+  return true;
+}
+
 static void radioTask(void*) {
   esp_task_wdt_add(nullptr);  // reset below every pass; the longest wait is one slot
   for (;;) {
@@ -802,6 +839,7 @@ static void radioTask(void*) {
         continue;
       }
     }
+    if ((s_scoutMs || s_scouting) && runScout()) continue;
     bool slotted = g_settings.hop && timebase::synced() && g_settings.timeMode != TimeMode::Local;
     if (slotted) runSlotted();
     else runUnslotted();

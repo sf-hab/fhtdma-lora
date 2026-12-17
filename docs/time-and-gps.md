@@ -49,12 +49,25 @@ learned crystal error.
 Part 15.247). A source skips about 1 beacon in 8 to listen for another source. In `gps`
 mode there are no beacon slots.
 
+**Two nets that started apart join up.** Two groups that came up on different time (say
+two time sources started before they heard each other) never hear each other on the slot
+schedule, so `who` shows a different net on each group. While a net runs on free-running
+time, its members (or a manager with nobody else on its net) now and then leave the slot
+schedule for one epoch (about 17 s, every 2 to 5 minutes) and listen on the acquisition
+channel, where every time source sends a beacon once per epoch. A node that finds a better
+source there (GPS beats free-running, then the lower ID) announces it in 3 beacons in its
+own slots, its time source passes that on, and the whole net steps to the other net's time
+and joins it: one rejoin, about half a minute. A scouting member only misses its own slots.
+The `Time src:` line in `status` counts scouts and nets joined. Nets on GPS time don't
+scout: they are on the same UTC and meet on the slot schedule.
+
 **Limits.**
 - Free-running time isn't UTC, so two nets on free-running time aren't aligned with each
   other. That is fine for independent nets. Orthogonal nets (`set group`) need GPS, or
   one source heard by all of them.
 - Time reaches only nodes that hear the source directly. A node out of range of every
-  source starts a time source of its own, and with it a separate net.
+  source starts a time source of its own, and with it a separate net (it joins up again
+  once the nets are in range, see above).
 - A tracker with `set powersave on` runs its GPS in power save mode, so it follows the
   net's time instead of using its own PPS.
 

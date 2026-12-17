@@ -4,6 +4,8 @@
 #include "packet.h"
 #include "net.h"
 #include "terminal.h"
+#include "radio.h"
+#include "config.h"
 
 namespace timesrc {
 
@@ -26,12 +28,24 @@ static volatile bool s_handoverDone = false;
 static const int HANDOVER_OWN = 2;     // follower: handover beacons in its own slots
 static const int HANDOVER_SOURCE = 4;  // free-running source: in its time beacons (sync slots)
 static const int HANDOVER_RELAY = 3;   // free-running source passing on another node's handover
-// Free-running source relaying another node's GPS handover to everyone that follows it.
+// Moving the net to a better source's time: a GPS handover from another node,
+// or another net's source found by scouting. The free-running source passes it
+// on in its time beacons (relay); a follower that found it by scouting
+// announces it in its own slots (ann). Then the node follows that source.
 static volatile int s_relayLeft = 0;
 static volatile bool s_relayDone = false;
+static volatile int s_annLeft = 0;
+static volatile bool s_annDone = false;
+static uint8_t s_relayKind = KIND_GPS;
 static uint32_t s_relayId = 0;
 static uint8_t s_relayAddr = 0xFF;
-static int64_t s_relayDelta = 0;      // UTC minus our net time
+static int64_t s_relayDelta = 0;      // the better source's time minus our net time
+static const int ANNOUNCE_OWN = 3;    // follower: announcements in its own slots
+// Scouting (free-running nets only): now and then a node leaves the slot schedule
+// for one epoch and listens on the acquisition channel for another net's source.
+static const uint32_t SCOUT_MS = (uint32_t)(127LL * SLOT_US / 1000) + 1500;
+static uint32_t s_nextScoutMs = 0;
+static uint32_t s_scouts = 0, s_merges = 0;
 static uint32_t s_steps = 0;
 
 static uint32_t myId() { return net::permId(); }
@@ -53,6 +67,9 @@ void begin() {
   s_handoverDone = false;
   s_relayLeft = 0;
   s_relayDone = false;
+  s_annLeft = 0;
+  s_annDone = false;
+  s_nextScoutMs = 0;
   timebase::setSource(timebase::Src::None);
 }
 
@@ -86,6 +103,8 @@ static void goFree(const char* why) {
   s_handoverDone = false;
   s_relayLeft = 0;
   s_relayDone = false;
+  s_annLeft = 0;
+  s_annDone = false;
   terminal::printAsync("* %s: this node is the net's time source (free-running), sending time beacons", why);
 }
 
@@ -106,6 +125,8 @@ static void follow(uint8_t kind, uint32_t id, uint8_t addr, int64_t remote, int6
   s_handoverDone = false;
   s_relayLeft = 0;
   s_relayDone = false;
+  s_annLeft = 0;
+  s_annDone = false;
   terminal::printAsync("* Time from %s (%s, ID %08lX)%s", net::nodeLabel(addr), kindName(kind), (unsigned long)id, why);
   if (step && had) stepped("new time source");
 }
@@ -123,10 +144,37 @@ static void finishHandover() {
   stepped("handover to GPS time");
 }
 
+static bool moving() { return s_relayLeft || s_relayDone || s_annLeft || s_annDone || s_handoverLeft || s_handoverDone; }
+
+// Follow the better source we passed on or announced, on its time.
+static void followRelayed(const char* why) {
+  int64_t local = timebase::localUs();
+  s_relayDone = false;
+  s_annDone = false;
+  s_merges++;
+  follow(s_relayKind, s_relayId, s_relayAddr, timebase::toNetwork(local) + s_relayDelta, local, why);
+}
+
+// Scout now and then while the net runs on free-running time: a member (it
+// misses only its own slots), or a manager with nobody else on its net.
+static void maybeScout(uint32_t now) {
+  bool freeNet = (s_st == St::Follow && s_kind == KIND_FREE) || s_st == St::Free;
+  net::Role r = net::role();
+  bool may = freeNet && g_settings.hop && timebase::synced() && !moving() &&
+             (r == net::Role::Member || (r == net::Role::Manager && net::memberCount() == 0));
+  if (!may) return;
+  if (!s_nextScoutMs) { s_nextScoutMs = now + 30000 + (uint32_t)random(0, 90000); return; }
+  if ((int32_t)(now - s_nextScoutMs) < 0 || radio::scouting()) return;
+  s_nextScoutMs = now + 120000 + (uint32_t)random(0, 180000);
+  s_scouts++;
+  radio::startScout(SCOUT_MS);
+}
+
 void loop() {
   if (g_settings.timeMode != TimeMode::Auto) return;
   uint32_t now = millis();
   bool havePps = pps();
+  maybeScout(now);
   switch (s_st) {
     case St::Listen:
       // Even with a GPS fix, listen first: a net already running on free-running
@@ -141,7 +189,11 @@ void loop() {
         finishHandover();
         break;
       }
-      if (havePps) {
+      if (s_annDone) {
+        followRelayed(", joining the other net");
+        break;
+      }
+      if (havePps && !s_annLeft) {
         if (s_kind == KIND_GPS) { goGps(); break; }  // same UTC: no step
         if (!s_handoverLeft) {
           s_handoverLeft = HANDOVER_OWN;
@@ -163,10 +215,8 @@ void loop() {
       if (!havePps && !timebase::synced()) goFree("GPS time lost");
       break;
     case St::Free:
-      if (s_relayDone) {  // passed on another node's handover: follow it, on its time
-        int64_t local = timebase::localUs();
-        s_relayDone = false;
-        follow(KIND_GPS, s_relayId, s_relayAddr, timebase::toNetwork(local) + s_relayDelta, local, ", handover passed on");
+      if (s_relayDone) {  // passed on: follow that source, on its time
+        followRelayed(", handover passed on");
         break;
       }
       if (s_handoverDone) {
@@ -200,15 +250,18 @@ void onBeacon(uint8_t srcAddr, const uint8_t* p, size_t plen, int64_t rxLocal) {
       if (kind == KIND_GPS && better(kind, id, KIND_GPS, myId())) s_betterGpsMs = now;
       break;  // a free-running source gives way to us
     case St::Free:
-      if (s_relayLeft || s_relayDone || s_handoverLeft || s_handoverDone) break;  // a handover is under way
-      if (kind == KIND_GPS && plen >= PAYLOAD_LEN && getI64(p + 13) != 0) {
-        // Another node's GPS handover. Nodes that can't hear it still follow us,
-        // so pass it on in our next time beacons before stepping ourselves.
+      if (moving()) break;  // a handover is under way
+      if (plen >= PAYLOAD_LEN && getI64(p + 13) != 0 && better(kind, id, KIND_FREE, myId())) {
+        // A handover to a better source (a GPS node, or another net found by
+        // scouting). Nodes that can't hear it still follow us, so pass it on in
+        // our next time beacons before stepping ourselves.
+        s_relayKind = kind;
         s_relayId = id;
         s_relayAddr = srcAddr;
         s_relayDelta = remote - timebase::toNetwork(rxLocal);
         s_relayLeft = HANDOVER_RELAY;
-        terminal::printAsync("* GPS handover from %s: passing it on in the next %d time beacons", net::nodeLabel(srcAddr), HANDOVER_RELAY);
+        terminal::printAsync("* Handover to %s time from %s: passing it on in the next %d time beacons", kindName(kind),
+                             net::nodeLabel(srcAddr), HANDOVER_RELAY);
         break;
       }
       if (better(kind, id, KIND_FREE, myId())) follow(kind, id, srcAddr, remote, rxLocal, ", giving way");
@@ -239,9 +292,12 @@ size_t buildPayload(uint8_t* p, bool handover) {
   // The free-running source carries handovers in its ordinary time beacons.
   bool free = s_st == St::Free;
   bool relay = !handover && free && s_relayLeft > 0;
+  // A follower's own-slot handover beacon: another net's source it found, or its GPS.
+  bool ann = handover && s_st == St::Follow && s_annLeft > 0;
+  if (ann) { relay = true; handover = false; }
   if (!handover && !relay && free && s_handoverLeft > 0) handover = true;
   uint32_t id = relay ? s_relayId : myId();
-  p[8] = (handover || relay) ? KIND_GPS : myKind();
+  p[8] = handover ? KIND_GPS : relay ? s_relayKind : myKind();
   p[9] = (uint8_t)id;
   p[10] = (uint8_t)(id >> 8);
   p[11] = (uint8_t)(id >> 16);
@@ -250,6 +306,9 @@ size_t buildPayload(uint8_t* p, bool handover) {
     int64_t local = timebase::localUs();
     putI64(p + 13, timebase::ppsUtcAt(local) - timebase::toNetwork(local));
     if (s_handoverLeft > 0 && --s_handoverLeft == 0) s_handoverDone = true;
+  } else if (ann) {
+    putI64(p + 13, s_relayDelta);
+    if (--s_annLeft == 0) s_annDone = true;
   } else if (relay) {
     putI64(p + 13, s_relayDelta);
     if (--s_relayLeft == 0) s_relayDone = true;
@@ -264,7 +323,31 @@ bool beaconing() {
 }
 
 bool handoverDue() {
-  return g_settings.timeMode == TimeMode::Auto && s_st == St::Follow && s_handoverLeft > 0 && !s_handoverDone;
+  return g_settings.timeMode == TimeMode::Auto && s_st == St::Follow &&
+         ((s_handoverLeft > 0 && !s_handoverDone) || (s_annLeft > 0 && !s_annDone));
+}
+
+void onScoutBeacon(uint8_t srcAddr, const uint8_t* p, size_t plen, int64_t rxLocal) {
+  if (g_settings.timeMode != TimeMode::Auto || plen < 13 || moving()) return;
+  uint8_t kind = p[8] == KIND_GPS ? KIND_GPS : KIND_FREE;
+  uint32_t id = (uint32_t)p[9] | (uint32_t)p[10] << 8 | (uint32_t)p[11] << 16 | (uint32_t)p[12] << 24;
+  uint8_t ourKind;
+  uint32_t ourId;
+  if (s_st == St::Follow) { ourKind = s_kind; ourId = s_id; }
+  else if (s_st == St::Free) { ourKind = KIND_FREE; ourId = myId(); }
+  else return;
+  if (id == myId() || id == ourId || !better(kind, id, ourKind, ourId)) return;
+  int64_t remote = getI64(p) + (plen >= PAYLOAD_LEN ? getI64(p + 13) : 0);
+  int64_t d = remote - timebase::toNetwork(rxLocal);
+  if (d <= STEP_US && d >= -STEP_US) return;  // same time: the nets meet on the slot schedule anyway
+  s_relayKind = kind;
+  s_relayId = id;
+  s_relayAddr = srcAddr;
+  s_relayDelta = d;
+  if (s_st == St::Follow) s_annLeft = ANNOUNCE_OWN;
+  else s_relayLeft = HANDOVER_RELAY;
+  terminal::printAsync("* Found another net on this call (time source %s, %s, ID %08lX): moving this net to it",
+                       net::nodeLabel(srcAddr), kindName(kind), (unsigned long)id);
 }
 
 const char* stateName() {
@@ -274,7 +357,7 @@ const char* stateName() {
     case St::Follow: return "following";
     case St::Gps: return beaconing() ? "own GPS, time source" : "own GPS (a better GPS source sends the beacons)";
     case St::Free:
-      if (s_relayLeft || s_relayDone) return "time source (free-running), passing on a GPS handover";
+      if (s_relayLeft || s_relayDone) return "time source (free-running), moving the net to a better source";
       if (s_handoverLeft || s_handoverDone) return "time source (free-running), handing the net over to its GPS time";
       return "time source (free-running)";
   }
@@ -287,8 +370,10 @@ void printStatus(Print& out) {
   if (s_st == St::Follow)
     out.printf(" %s (%s, ID %08lX), heard %lu s ago%s", net::nodeLabel(s_addr), kindName(s_kind), (unsigned long)s_id,
                (unsigned long)((millis() - s_heardMs) / 1000), s_takeoverAt ? ", holding time" : "");
-  out.printf("; GPS PPS %s; time steps %lu\r\n", timebase::ppsFresh() ? (g_settings.powerSave ? "steady (not used: power save)" : "steady") : "none",
-             (unsigned long)s_steps);
+  out.printf("; GPS PPS %s; time steps %lu; scouts %lu, nets joined %lu%s\r\n",
+             timebase::ppsFresh() ? (g_settings.powerSave ? "steady (not used: power save)" : "steady") : "none",
+             (unsigned long)s_steps, (unsigned long)s_scouts, (unsigned long)s_merges,
+             (s_annLeft || s_annDone) ? "; announcing another net's time" : "");
 }
 
 }  // namespace timesrc

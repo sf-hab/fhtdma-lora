@@ -398,6 +398,7 @@ namespace radio {
 ChanStat s_noStats[127];  // scenario 12 fills it in: one survey shared by every node
 const ChanStat* channelStats() { return s_noStats; }
 void resetChannelStat(uint8_t) {}
+bool scouting() { return false; }  // no scouting in the sim (one time base)
 float channelMHz(uint8_t c) { return 433.1f + 0.2f * (c % 10); }
 }
 bool orthMode() { return false; }

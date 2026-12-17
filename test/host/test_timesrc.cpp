@@ -15,7 +15,19 @@ Settings g_settings;
 uint32_t millis() { return (uint32_t)(g_localUs / 1000); }
 long random(long a, long b) { return a + rand() % (b - a); }
 static int restarts = 0;
+#include "../../src/net.h"
+#include "../../src/radio.h"
+static net::Role g_role = net::Role::Member;
+static int g_members = 2;
+static int g_scoutStarts = 0;
+namespace radio {
+static uint32_t scoutLeftMs = 0;
+void startScout(uint32_t ms) { g_scoutStarts++; scoutLeftMs = ms; }
+bool scouting() { return scoutLeftMs > 0; }
+}
 namespace net {
+Role role() { return g_role; }
+int memberCount() { return g_members; }
 uint32_t permId() { return 0x50000000; }
 void restart() { restarts++; }
 const char* nodeLabel(uint8_t) { return "node"; }
@@ -30,8 +42,20 @@ static int fails = 0;
 #define CHECK(c, ...) do { if (!(c)) { fails++; printf("FAIL: " __VA_ARGS__); printf("\n"); } } while (0)
 
 static void run(int64_t us) {  // advance time, calling loop every 10 ms
-  for (int64_t t = 0; t < us; t += 10000) { g_localUs += 10000; timesrc::loop(); }
+  for (int64_t t = 0; t < us; t += 10000) {
+    g_localUs += 10000;
+    radio::scoutLeftMs = radio::scoutLeftMs > 10 ? radio::scoutLeftMs - 10 : 0;
+    timesrc::loop();
+  }
 }
+static void scoutBeacon(uint8_t kind, uint32_t id, int64_t remote) {
+  uint8_t p[timesrc::PAYLOAD_LEN] = {0};
+  putI64(p, remote);
+  p[8] = kind;
+  p[9] = (uint8_t)id; p[10] = (uint8_t)(id >> 8); p[11] = (uint8_t)(id >> 16); p[12] = (uint8_t)(id >> 24);
+  timesrc::onScoutBeacon(9, p, sizeof(p), g_localUs);
+}
+static uint32_t pid(const uint8_t* p) { return p[9] | p[10] << 8 | p[11] << 16 | (uint32_t)p[12] << 24; }
 // A beacon from source (kind, id) whose clock reads `remote` at our local time now.
 static void beacon(uint8_t kind, uint32_t id, int64_t remote, int64_t delta = 0) {
   uint8_t p[timesrc::PAYLOAD_LEN] = {0};
@@ -185,6 +209,88 @@ int main() {
     for (int i = 0; i < 25; i++) { run(1000000); pps(g_localUs + UTC4); }
     CHECK(timebase::source() == timebase::Src::Pps, "no GPS time after the listen time with nothing heard");
   }
+
+  printf("11. two free-running nets: a member scouts, finds a better source, moves its net there\n");
+  timebase::reset();
+  timesrc::begin();
+  g_settings.powerSave = true;  // no own GPS from here on
+  g_settings.hop = true;
+  g_role = net::Role::Member;
+  {
+    const int64_t OURS = 1000000000;   // our net's source clock minus local
+    const int64_t THEIRS = 3333333333LL; // the other net's
+    beacon(1, 0x40000000, g_localUs + OURS);
+    CHECK(timebase::source() == timebase::Src::Beacon, "not following our source");
+    int s0 = g_scoutStarts;
+    for (int i = 0; i < 60 && g_scoutStarts == s0; i++) { run(3840000); beacon(1, 0x40000000, g_localUs + OURS); }
+    CHECK(g_scoutStarts == s0 + 1, "member never scouted");
+    int r0 = restarts;
+    scoutBeacon(1, 0x60000000, g_localUs + THEIRS);  // worse ID: ignored
+    CHECK(!timesrc::handoverDue(), "announced a worse net");
+    scoutBeacon(1, 0x40000000, g_localUs + OURS);    // our own source: ignored
+    CHECK(!timesrc::handoverDue(), "announced our own source");
+    scoutBeacon(1, 0x30000000, g_localUs + THEIRS);  // better: announce it
+    CHECK(timesrc::handoverDue(), "no announcement after finding a better net");
+    uint8_t q[timesrc::PAYLOAD_LEN];
+    int an = 0;
+    for (int i = 0; i < 5 && timesrc::handoverDue(); i++) {
+      timesrc::buildPayload(q, true);
+      if (q[8] == 1 && pid(q) == 0x30000000) {
+        an++;
+        int64_t d = getI64(q + 13), w = THEIRS - OURS;
+        CHECK(d - w < 1000 && d - w > -1000, "announced offset %lld, want %lld", (long long)d, (long long)w);
+      }
+      run(20000);
+    }
+    CHECK(an == 3, "%d announcements, want 3", an);
+    run(20000);
+    CHECK(timebase::source() == timebase::Src::Beacon && restarts == r0 + 1, "didn't step to the other net");
+    int64_t e = timebase::nowUs() - (g_localUs + THEIRS);
+    CHECK(e < 2000 && e > -2000, "time after joining the other net off by %lld us", (long long)e);
+  }
+
+  printf("12. free-running source on its own scouts, finds a better net, passes it on, joins it\n");
+  timebase::reset();
+  timesrc::begin();
+  g_role = net::Role::Manager;
+  g_members = 0;
+  run(25000000);
+  CHECK(timebase::source() == timebase::Src::Self, "not free-running before scenario 12");
+  {
+    int s0 = g_scoutStarts;
+    run(130000000);
+    CHECK(g_scoutStarts > s0, "lone manager never scouted");
+    int r0 = restarts;
+    const int64_t THEIRS = 777777777;
+    scoutBeacon(0, 0x70000000, g_localUs + THEIRS);  // a GPS net: better whatever the ID
+    int rb = 0;
+    for (int i = 0; i < 5 && timebase::source() == timebase::Src::Self; i++) {
+      timesrc::buildPayload(p, false);
+      if (p[8] == 0 && pid(p) == 0x70000000) rb++;
+      run(20000);
+    }
+    CHECK(rb == 3, "passed on %d times, want 3", rb);
+    CHECK(timebase::source() == timebase::Src::Beacon && restarts == r0 + 1, "didn't join the GPS net");
+  }
+
+  printf("13. free-running source hears a member announce a better free-running net: passes it on\n");
+  timebase::reset();
+  timesrc::begin();
+  g_members = 3;
+  run(25000000);
+  {
+    int r0 = restarts;
+    beacon(1, 0x20000000, timebase::nowUs(), 9999999);  // announcement in a member's slot
+    int rb = 0;
+    for (int i = 0; i < 5 && timebase::source() == timebase::Src::Self; i++) {
+      timesrc::buildPayload(p, false);
+      if (p[8] == 1 && pid(p) == 0x20000000) rb++;
+      run(20000);
+    }
+    CHECK(rb == 3 && timebase::source() == timebase::Src::Beacon && restarts == r0 + 1, "announcement not passed on (%d)", rb);
+  }
+  g_settings.powerSave = false;
+  g_role = net::Role::Member;
 
   printf("%s\n", fails ? "FAILED" : "ALL PASSED");
   return fails ? 1 : 0;

@@ -69,6 +69,11 @@ static void onRx(const uint8_t* data, size_t len, const radio::RxInfo& info) {
     s_foreignNet++;
     return;
   }
+  // Scouting for another net on our call (timesrc): only its time beacons count.
+  if (info.scout) {
+    if (h.type == PKT_BEACON) timesrc::onScoutBeacon(h.src, p, plen, info.rxDoneLocalUs);
+    return;
+  }
   s_rxByType[pktTypeIndex(h.type)]++;
   net::onPacket(h.type, h.src, p, plen, info.slot, info.rssi);
   uint8_t me = net::myAddr();

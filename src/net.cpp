@@ -19,6 +19,7 @@ static const uint8_t OWNER_FREE = 0xFF;
 static const int MAX_DIR = 256;  // one entry per possible slot owner (N can reach 256)
 static const int ENTRIES_PER_CHUNK = 4;
 static const uint32_t SILENT_FRAMES = 30;      // manager frees a node after this
+static const uint32_t SILENT_MIN_MS = 25000;   // ... and at least this long (a member scouting is away ~17 s)
 static const uint32_t ALIVE_FRAMES = 10;       // idle member keepalive period
 static const uint32_t MISSED_PER_DEPUTY = 3;   // deputy k takes over after 3k missed beacons
 static const uint32_t MISSED_GIVE_UP = 12;     // non-deputy goes back to listening
@@ -98,6 +99,7 @@ struct DirEntry {
   char name[9];
   uint32_t lastHeardMs;
   uint32_t lastHeardFrame;  // manager only
+  uint32_t dirMs;           // member: last time our manager's directory listed it
   uint32_t joinOrder;
   bool active;
 };
@@ -481,7 +483,7 @@ static void managerReclaim() {
     for (auto& e : s_dir) e.lastHeardFrame = s_frameCount;
   for (auto& e : s_dir) {
     if (!e.active || e.addr == s_sch.myAddr) continue;
-    if (s_frameCount - e.lastHeardFrame > SILENT_FRAMES) {
+    if (s_frameCount - e.lastHeardFrame > SILENT_FRAMES && millis() - e.lastHeardMs > SILENT_MIN_MS) {
       e.active = false;
       portENTER_CRITICAL(&s_mux);
       for (int p = 1; p < 256; p++)
@@ -858,6 +860,23 @@ static int myDeputyRank() {
   return 0;
 }
 
+// Member: drop entries our manager's directory no longer lists (freed by the
+// manager, or left over from an earlier net). The manager sends 3 entries
+// every 2 frames, so every entry comes round at least once in this time.
+static void memberExpireDirectory() {
+  if (s_role != Role::Member) return;
+  int active = 0;
+  for (auto& e : s_dir) if (e.active) active++;
+  uint32_t cycleMs = (uint32_t)(2 * ((active + 2) / 3) * (int64_t)currentN() * SLOT_US / 1000);
+  uint32_t limit = 4 * cycleMs < 90000 ? 90000 : 4 * cycleMs;
+  uint32_t now = millis();
+  for (auto& e : s_dir) {
+    if (!e.active || e.permId == s_permId) continue;
+    if (!e.dirMs) { e.dirMs = now; continue; }  // not seen in this net's directory yet: start the clock
+    if (now - e.dirMs > limit) e.active = false;
+  }
+}
+
 static void memberOnFrame() {
   // Pending N change.
   int64_t s = nowSlot();
@@ -869,9 +888,10 @@ static void memberOnFrame() {
   }
   portEXIT_CRITICAL(&s_mux);
 
-  if (s_beaconThisFrame) s_missedBeacons = 0;
+  if (s_beaconThisFrame || radio::scouting()) s_missedBeacons = 0;  // scouting: away, the manager isn't gone
   else s_missedBeacons++;
   s_beaconThisFrame = false;
+  memberExpireDirectory();
 
   int rank = myDeputyRank();
   if (s_idPauseUntilMs && (int32_t)(millis() - s_idPauseUntilMs) < 0) {
@@ -1242,7 +1262,8 @@ void onPacket(uint8_t type, uint8_t src, const uint8_t* p, size_t plen, int64_t 
         memcpy(name, p + k + 5, 8);
         name[8] = 0;
         if (get32(p + k) == s_permId) continue;
-        dirUpsert(get32(p + k), p[k + 4], name);
+        DirEntry* e = dirUpsert(get32(p + k), p[k + 4], name);
+        if (e) e->dirMs = millis() ? millis() : 1;
       }
       break;
     default:
@@ -1337,6 +1358,12 @@ bool beaconAnnouncesId(const uint8_t* pkt, size_t len) {
 }
 
 Role role() { return s_role; }
+int memberCount() {
+  int n = 0;
+  for (auto& e : s_dir)
+    if (e.active && e.permId && e.permId != s_permId) n++;
+  return n;
+}
 
 const char* roleName(Role r) {
   switch (r) {
