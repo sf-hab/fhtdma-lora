@@ -336,6 +336,21 @@ int main() {
   }
   g_settings.powerSave = false;
 
+  printf("16. noisy GPS line: a lost NMEA sentence every few seconds keeps the PPS steady\n");
+  timebase::reset();
+  timesrc::begin();
+  {
+    const int64_t U = UTC + 70000000;
+    bool alwaysFresh = true;
+    for (int i = 0; i < 60; i++) {
+      run(1000000);
+      if (i % 3 != 2) pps(g_localUs + U);  // every third pairing lost
+      if (i > 5 && !timebase::ppsFresh()) alwaysFresh = false;
+    }
+    CHECK(alwaysFresh, "PPS not steady with lost NMEA sentences");
+    CHECK(timebase::source() == timebase::Src::Pps, "not on GPS with a noisy line");
+  }
+
   printf("%s\n", fails ? "FAILED" : "ALL PASSED");
   return fails ? 1 : 0;
 }

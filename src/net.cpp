@@ -966,7 +966,7 @@ static void onBeacon(uint8_t src, const uint8_t* p, size_t plen, int64_t slot) {
         Heard* h = nullptr;
         for (auto& x : heard)
           if (x.id == mgrId) h = &x;
-        bool again = h && h->ms && now - h->ms < 30000 && slot >= 0 && h->slot >= 0 && ln >= 2 &&
+        bool again = h && h->ms && (int32_t)(now - h->ms) < 30000 && slot >= 0 && h->slot >= 0 && ln >= 2 &&
                      (slot - h->slot) % ln == 0;
         if (!again) {
           if (!h) {  // the oldest entry
@@ -974,7 +974,7 @@ static void onBeacon(uint8_t src, const uint8_t* p, size_t plen, int64_t slot) {
             for (auto& x : heard)
               if (!x.ms || (int32_t)(x.ms - h->ms) < 0) h = &x;
           }
-          *h = {mgrId, now | 1, slot};
+          *h = {mgrId, now ? now : 1, slot};
           return;
         }
         for (auto& x : heard) x = {};

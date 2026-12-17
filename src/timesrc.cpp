@@ -165,8 +165,8 @@ static void gpsSecondsCheck(int64_t remote, int64_t rxLocal, uint8_t addr) {
   int64_t resid = a - k * 1000000;
   if (k < 1 || k > 30 || resid > 20000 || resid < -20000) return;  // not a leap-second difference
   uint32_t now = millis();
-  if (s_secsCheckMs && now - s_secsCheckMs < 20000) return;
-  s_secsCheckMs = now | 1;
+  if (s_secsCheckMs && (int32_t)(now - s_secsCheckMs) < 20000) return;
+  s_secsCheckMs = now ? now : 1;
   if (err < 0) {
     timebase::addGpsSecondsFix((int)k);
     timebase::reset();
@@ -210,6 +210,13 @@ void loop() {
   if (g_settings.timeMode != TimeMode::Auto) return;
   uint32_t now = millis();
   bool havePps = pps();
+  // A handover under way is called off only when the PPS has been gone 10 s:
+  // a noisy GPS line can drop a reading or two.
+  static uint32_t ppsSeenMs = 0;
+  if (havePps) ppsSeenMs = now ? now : 1;
+  bool ppsGone = !ppsSeenMs || (int32_t)(now - ppsSeenMs) > 10000;
+  static uint32_t announcedMs = 0;
+  bool sayIt = !announcedMs || (int32_t)(now - announcedMs) > 60000;
   maybeScout(now);
   switch (s_st) {
     case St::Listen:
@@ -233,9 +240,10 @@ void loop() {
         if (s_kind == KIND_GPS) { goGps(); break; }  // same UTC: no step
         if (!s_handoverLeft) {
           s_handoverLeft = HANDOVER_OWN;
-          terminal::printAsync("* GPS locked while the net runs on free-running time: announcing UTC in my next slots");
+          if (sayIt) terminal::printAsync("* GPS locked while the net runs on free-running time: announcing UTC in my next slots");
+          announcedMs = now ? now : 1;
         }
-      } else {
+      } else if (ppsGone || s_annLeft) {
         s_handoverLeft = 0;
       }
       if (now - s_heardMs > LOST_MS) {
@@ -263,8 +271,9 @@ void loop() {
       // next time beacons so the whole net steps with us, then switch.
       if (havePps && !s_relayLeft && !s_handoverLeft) {
         s_handoverLeft = HANDOVER_SOURCE;
-        terminal::printAsync("* GPS locked on the net's time source: announcing UTC in the next %d time beacons", HANDOVER_SOURCE);
-      } else if (!havePps && s_handoverLeft && !s_handoverDone) {
+        if (sayIt) terminal::printAsync("* GPS locked on the net's time source: announcing UTC in the next %d time beacons", HANDOVER_SOURCE);
+        announcedMs = now ? now : 1;
+      } else if (ppsGone && s_handoverLeft && !s_handoverDone) {
         s_handoverLeft = 0;  // GPS went again: stay free-running
       }
       break;
