@@ -138,7 +138,10 @@ static void follow(uint8_t kind, uint32_t id, uint8_t addr, int64_t remote, int6
   s_annLeft = 0;
   s_annDone = false;
   if (kind == KIND_GPS && step) gpsTimeStarted();
-  terminal::printAsync("* Time from %s (%s, ID %08lX)%s", net::nodeLabel(addr), kindName(kind), (unsigned long)id, why);
+  if (addr == 0xFF)  // passed on from another net: no address here, the ID names it
+    terminal::printAsync("* Time from ID %08lX (%s)%s", (unsigned long)id, kindName(kind), why);
+  else
+    terminal::printAsync("* Time from %s (%s, ID %08lX)%s", net::nodeLabel(addr), kindName(kind), (unsigned long)id, why);
   if (step && had) stepped("new time source");
 }
 
