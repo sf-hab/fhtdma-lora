@@ -196,8 +196,17 @@ static void maybeScout(uint32_t now) {
   bool freeNet = (s_st == St::Follow && s_kind == KIND_FREE) || s_st == St::Free ||
                  (s_gpsScoutUntilMs && (int32_t)(now - s_gpsScoutUntilMs) < 0);
   net::Role r = net::role();
-  bool may = freeNet && g_settings.hop && timebase::synced() && !moving() &&
-             (r == net::Role::Member || (r == net::Role::Manager && net::memberCount() == 0));
+  // A manager scouts only after a minute with nobody on its net: right after
+  // a restart its directory is empty while members are rejoining, and a
+  // manager away for 17 s makes a deputy take over.
+  static uint32_t loneSinceMs = 0;
+  if (r == net::Role::Manager && net::memberCount() == 0) {
+    if (!loneSinceMs) loneSinceMs = now ? now : 1;
+  } else {
+    loneSinceMs = 0;
+  }
+  bool lone = loneSinceMs && (int32_t)(now - loneSinceMs) > 60000;
+  bool may = freeNet && g_settings.hop && timebase::synced() && !moving() && (r == net::Role::Member || lone);
   if (!may) return;
   if (!s_nextScoutMs) { s_nextScoutMs = now + 30000 + (uint32_t)random(0, 90000); return; }
   if ((int32_t)(now - s_nextScoutMs) < 0 || radio::scouting()) return;
@@ -306,7 +315,7 @@ void onBeacon(uint8_t srcAddr, const uint8_t* p, size_t plen, int64_t rxLocal) {
         // our next time beacons before stepping ourselves.
         s_relayKind = kind;
         s_relayId = id;
-        s_relayAddr = srcAddr;
+        s_relayAddr = 0xFF;  // srcAddr is whoever passed it on; the source is named by ID
         s_relayDelta = remote - timebase::toNetwork(rxLocal);
         s_relayLeft = HANDOVER_RELAY;
         terminal::printAsync("* Handover to %s time from %s: passing it on in the next %d time beacons", kindName(kind),
@@ -404,12 +413,13 @@ void onScoutBeacon(uint8_t srcAddr, const uint8_t* p, size_t plen, int64_t rxLoc
   }
   s_relayKind = kind;
   s_relayId = id;
-  s_relayAddr = srcAddr;
+  s_relayAddr = 0xFF;  // an address on the other net means nothing here
   s_relayDelta = d;
   if (s_st == St::Follow) s_annLeft = ANNOUNCE_OWN;
   else s_relayLeft = HANDOVER_RELAY;
-  terminal::printAsync("* Found another net on this call (time source %s, %s, ID %08lX): moving this net to it",
-                       net::nodeLabel(srcAddr), kindName(kind), (unsigned long)id);
+  // Its address belongs to the other net, so name it by ID only.
+  terminal::printAsync("* Found another net on this call (time source ID %08lX, %s): moving this net to it",
+                       (unsigned long)id, kindName(kind));
 }
 
 const char* stateName() {
