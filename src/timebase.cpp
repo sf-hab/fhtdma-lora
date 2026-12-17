@@ -138,9 +138,23 @@ void syncFromBeacon(int64_t remoteUs, int64_t local) {
   applyOffset(remoteUs - local, local);
 }
 
+static int s_gpsFixSecs = 0;
+static int64_t s_ppsRawUtc = 0;  // last PPS edge's UTC as the GPS reported it
+void addGpsSecondsFix(int secs) { s_gpsFixSecs += secs; if (s_gpsFixSecs < 0) s_gpsFixSecs = 0; }
+int gpsSecondsFix() { return s_gpsFixSecs; }
+
 void syncFromPps(int64_t utcUs, int64_t local) {
   int64_t gap = local - s_ppsLocal;
-  s_ppsRun = (s_ppsLocal >= 0 && gap > 900000 && gap < 1100000) ? s_ppsRun + 1 : 1;
+  bool next = s_ppsLocal >= 0 && gap > 900000 && gap < 1100000;
+  // The GPS jumped back by whole seconds between two edges: it got the leap-second
+  // count. Whatever we had taken off for that is no longer needed.
+  if (next && s_gpsFixSecs) {
+    int64_t d = utcUs - (s_ppsRawUtc + 1000000);
+    if (d <= -1000000) addGpsSecondsFix((int)(d / 1000000));
+  }
+  s_ppsRawUtc = utcUs;
+  utcUs -= (int64_t)s_gpsFixSecs * 1000000;
+  s_ppsRun = next ? s_ppsRun + 1 : 1;
   s_ppsUtc = utcUs;
   s_ppsLocal = local;
   if (g_settings.timeMode == TimeMode::Gps || autoFrom(Src::Pps)) applyOffset(utcUs - local, local);

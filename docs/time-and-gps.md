@@ -58,8 +58,20 @@ channel, where every time source sends a beacon once per epoch. A node that find
 source there (GPS beats free-running, then the lower ID) announces it in 3 beacons in its
 own slots, its time source passes that on, and the whole net steps to the other net's time
 and joins it: one rejoin, about half a minute. A scouting member only misses its own slots.
-The `Time src:` line in `status` counts scouts and nets joined. Nets on GPS time don't
-scout: they are on the same UTC and meet on the slot schedule.
+The `Time src:` line in `status` counts scouts and nets joined.
+
+**GPS boards a few seconds apart.** A u-blox GPS reports UTC with a built-in leap-second
+count until it has received the current one from the satellites, which can take up to
+12.5 minutes after a cold start. Until then its time is a few whole seconds ahead (3 s on
+a NEO-6M), so two GPS boards can end up on different schedules and form two nets. For 25
+minutes after a node gets GPS time, its net scouts as well. A node on its own GPS that
+hears another GPS source whole seconds earlier takes those seconds off its GPS time and
+rejoins (`* GPS time here is 3 s ahead ...`); when its own GPS later gets the leap-second
+count and jumps back, the correction is dropped again without another step. A member
+whose GPS source is the one ahead announces the earlier source, and the source corrects.
+A manager steps down for a manager with a lower ID only after hearing it twice, a whole
+number of its frames apart, so a manager on other time heard by chance doesn't break up
+a working net.
 
 **Limits.**
 - Free-running time isn't UTC, so two nets on free-running time aren't aligned with each

@@ -292,6 +292,50 @@ int main() {
   g_settings.powerSave = false;
   g_role = net::Role::Member;
 
+  printf("14. two GPS nodes 3 s apart (one without the leap-second count): the one ahead corrects\n");
+  timebase::reset();
+  timesrc::begin();
+  {
+    const int64_t UTC5 = UTC + 50000000;  // true UTC minus local
+    const int64_t AHEAD = 3000000;        // our GPS reports 3 s late... ahead
+    for (int i = 0; i < 25; i++) { run(1000000); pps(g_localUs + UTC5 + AHEAD); }
+    CHECK(timebase::source() == timebase::Src::Pps, "not on GPS before scenario 14");
+    int r0 = restarts;
+    beacon(0, 0x70000000, g_localUs + UTC5 + AHEAD + 7000000);  // 7 s ahead of us: not ours to fix
+    CHECK(timebase::gpsSecondsFix() == 0 && restarts == r0, "corrected for a source that is ahead");
+    for (int i = 0; i < 25; i++) { run(1000000); pps(g_localUs + UTC5 + AHEAD); }  // past the 20 s rate limit
+    beacon(0, 0x70000000, g_localUs + UTC5);                     // a GPS 3 s earlier: we are ahead
+    CHECK(timebase::gpsSecondsFix() == 3 && restarts == r0 + 1, "no 3 s correction (fix %d)", timebase::gpsSecondsFix());
+    for (int i = 0; i < 5; i++) { run(1000000); pps(g_localUs + UTC5 + AHEAD); }
+    int64_t e = timebase::nowUs() - (g_localUs + UTC5);
+    CHECK(e < 1000 && e > -1000, "time after the seconds fix off by %lld us", (long long)e);
+    // Later our GPS gets the leap-second count and jumps back by itself.
+    for (int i = 0; i < 5; i++) { run(1000000); pps(g_localUs + UTC5); }
+    CHECK(timebase::gpsSecondsFix() == 0, "fix not dropped after the GPS jumped back (%d)", timebase::gpsSecondsFix());
+    e = timebase::nowUs() - (g_localUs + UTC5);
+    CHECK(e < 1000 && e > -1000, "time after the GPS jumped back off by %lld us", (long long)e);
+    CHECK(restarts == r0 + 1, "rejoined when the GPS jumped back");
+  }
+
+  printf("15. member of a GPS net scouts, finds a GPS 2 s earlier: announces it\n");
+  timebase::reset();
+  timesrc::begin();
+  g_settings.powerSave = true;
+  g_role = net::Role::Member;
+  {
+    const int64_t SRC = UTC + 2000000;
+    beacon(0, 0x10000000, g_localUs + SRC);
+    CHECK(timebase::source() == timebase::Src::Beacon, "not following the GPS source");
+    int s0 = g_scoutStarts;
+    for (int i = 0; i < 60 && g_scoutStarts == s0; i++) { run(3840000); beacon(0, 0x10000000, g_localUs + SRC); }
+    CHECK(g_scoutStarts == s0 + 1, "GPS-net member never scouted");
+    scoutBeacon(0, 0x70000000, g_localUs + SRC + 2000000);   // later GPS: ignored
+    CHECK(!timesrc::handoverDue(), "announced a GPS that is ahead");
+    scoutBeacon(0, 0x70000000, g_localUs + SRC - 2000000);   // 2 s earlier: announce
+    CHECK(timesrc::handoverDue(), "didn't announce the earlier GPS");
+  }
+  g_settings.powerSave = false;
+
   printf("%s\n", fails ? "FAILED" : "ALL PASSED");
   return fails ? 1 : 0;
 }

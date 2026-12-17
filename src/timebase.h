@@ -33,6 +33,13 @@ void syncFromBeacon(int64_t remoteUs, int64_t localUs);
 void syncFromPps(int64_t utcUs, int64_t localUs);
 bool ppsFresh();                   // 3+ PPS edges about 1 s apart, the last one under 1.5 s ago
 int64_t ppsUtcAt(int64_t local);   // UTC at a local time, from the last PPS edge
+// Whole seconds taken off the GPS's UTC: a u-blox that hasn't yet received the
+// leap-second count from the satellites (up to 12.5 min after a cold start)
+// reports UTC a few seconds ahead (it uses an older built-in count).
+// Set when another GPS source is heard that many seconds earlier; when our own
+// GPS then jumps back by itself, the fix shrinks by the same amount.
+void addGpsSecondsFix(int secs);
+int gpsSecondsFix();
 
 void reset();
 // Sync quality: Acquiring until the crystal rate is learned (8 syncs), Locked,

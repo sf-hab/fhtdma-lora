@@ -955,6 +955,29 @@ static void onBeacon(uint8_t src, const uint8_t* p, size_t plen, int64_t slot) {
         setRole(Role::Member);
         // fall through: take this beacon's schedule and map as a member
       } else {
+        // Step down only after a second beacon from it within 30 s, a whole number
+        // of its frames after the first. A manager on other time (another
+        // schedule) is heard only now and then, by chance, at random slots, and
+        // stepping down for it would only leave us without a net.
+        struct Heard { uint32_t id, ms; int64_t slot; };
+        static Heard heard[4] = {};
+        uint32_t now = millis();
+        uint16_t ln = get16(p + B_N);
+        Heard* h = nullptr;
+        for (auto& x : heard)
+          if (x.id == mgrId) h = &x;
+        bool again = h && h->ms && now - h->ms < 30000 && slot >= 0 && h->slot >= 0 && ln >= 2 &&
+                     (slot - h->slot) % ln == 0;
+        if (!again) {
+          if (!h) {  // the oldest entry
+            h = &heard[0];
+            for (auto& x : heard)
+              if (!x.ms || (int32_t)(x.ms - h->ms) < 0) h = &x;
+          }
+          *h = {mgrId, now | 1, slot};
+          return;
+        }
+        for (auto& x : heard) x = {};
         terminal::printAsync("* Heard manager %08lX with a lower ID, stepping down", (unsigned long)mgrId);
         startListening();
         return;

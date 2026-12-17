@@ -45,6 +45,11 @@ static const int ANNOUNCE_OWN = 3;    // follower: announcements in its own slot
 // for one epoch and listens on the acquisition channel for another net's source.
 static const uint32_t SCOUT_MS = (uint32_t)(127LL * SLOT_US / 1000) + 1500;
 static uint32_t s_nextScoutMs = 0;
+// GPS nets scout too for a while after getting GPS time: a GPS that hasn't got
+// the leap-second count yet runs whole seconds ahead, on another schedule.
+static const uint32_t GPS_SCOUT_MS = 25u * 60u * 1000u;
+static uint32_t s_gpsScoutUntilMs = 0;
+static uint32_t s_secsCheckMs = 0;
 static uint32_t s_scouts = 0, s_merges = 0;
 static uint32_t s_steps = 0;
 
@@ -74,6 +79,8 @@ void begin() {
 }
 
 // A time step the net's slot schedule can't absorb: start over with the new time.
+static void gpsTimeStarted() { s_gpsScoutUntilMs = (millis() + GPS_SCOUT_MS) | 1; }
+
 static void stepped(const char* why) {
   s_steps++;
   terminal::printAsync("* Time step (%s): rejoining the net", why);
@@ -91,6 +98,7 @@ static void goGps() {
   s_takeoverAt = 0;
   s_handoverLeft = 0;
   s_handoverDone = false;
+  gpsTimeStarted();
   terminal::printAsync("* Time from this node's GPS (UTC)%s", beaconing() ? ", sending time beacons" : "");
   if (step && had) stepped("now on GPS time");
 }
@@ -127,6 +135,7 @@ static void follow(uint8_t kind, uint32_t id, uint8_t addr, int64_t remote, int6
   s_relayDone = false;
   s_annLeft = 0;
   s_annDone = false;
+  if (kind == KIND_GPS && step) gpsTimeStarted();
   terminal::printAsync("* Time from %s (%s, ID %08lX)%s", net::nodeLabel(addr), kindName(kind), (unsigned long)id, why);
   if (step && had) stepped("new time source");
 }
@@ -140,8 +149,34 @@ static void finishHandover() {
   s_handoverLeft = 0;
   s_handoverDone = false;
   s_takeoverAt = 0;
+  gpsTimeStarted();
   terminal::printAsync("* Net moved to this node's GPS time (UTC)");
   stepped("handover to GPS time");
+}
+
+// We run on our own GPS and hear another GPS source's time. Both are UTC, so a
+// difference of whole seconds means one GPS hasn't got the leap-second count
+// yet; that one is ahead. If it's us, take the seconds off and rejoin.
+static void gpsSecondsCheck(int64_t remote, int64_t rxLocal, uint8_t addr) {
+  int64_t err = remote - timebase::toNetwork(rxLocal);  // their time minus ours
+  int64_t a = err < 0 ? -err : err;
+  if (a < 500000) return;
+  int64_t k = (a + 500000) / 1000000;
+  int64_t resid = a - k * 1000000;
+  if (k < 1 || k > 30 || resid > 20000 || resid < -20000) return;  // not a leap-second difference
+  uint32_t now = millis();
+  if (s_secsCheckMs && now - s_secsCheckMs < 20000) return;
+  s_secsCheckMs = now | 1;
+  if (err < 0) {
+    timebase::addGpsSecondsFix((int)k);
+    timebase::reset();
+    terminal::printAsync("* GPS time here is %d s ahead of %s's: this GPS hasn't got the leap-second count yet, correcting",
+                         (int)k, net::nodeLabel(addr));
+    stepped("GPS seconds corrected");
+  } else {
+    terminal::printAsync("* %s's GPS time is %d s ahead of ours (no leap-second count yet): it corrects itself when it hears us",
+                         net::nodeLabel(addr), (int)k);
+  }
 }
 
 static bool moving() { return s_relayLeft || s_relayDone || s_annLeft || s_annDone || s_handoverLeft || s_handoverDone; }
@@ -158,7 +193,8 @@ static void followRelayed(const char* why) {
 // Scout now and then while the net runs on free-running time: a member (it
 // misses only its own slots), or a manager with nobody else on its net.
 static void maybeScout(uint32_t now) {
-  bool freeNet = (s_st == St::Follow && s_kind == KIND_FREE) || s_st == St::Free;
+  bool freeNet = (s_st == St::Follow && s_kind == KIND_FREE) || s_st == St::Free ||
+                 (s_gpsScoutUntilMs && (int32_t)(now - s_gpsScoutUntilMs) < 0);
   net::Role r = net::role();
   bool may = freeNet && g_settings.hop && timebase::synced() && !moving() &&
              (r == net::Role::Member || (r == net::Role::Manager && net::memberCount() == 0));
@@ -247,7 +283,11 @@ void onBeacon(uint8_t srcAddr, const uint8_t* p, size_t plen, int64_t rxLocal) {
       follow(kind, id, srcAddr, remote, rxLocal, "");
       break;
     case St::Gps:
-      if (kind == KIND_GPS && better(kind, id, KIND_GPS, myId())) s_betterGpsMs = now;
+      if (kind == KIND_GPS) {
+        int64_t err = remote - timebase::toNetwork(rxLocal);
+        if (err > STEP_US || err < -STEP_US) gpsSecondsCheck(remote, rxLocal, srcAddr);
+        else if (better(kind, id, KIND_GPS, myId())) s_betterGpsMs = now;
+      }
       break;  // a free-running source gives way to us
     case St::Free:
       if (moving()) break;  // a handover is under way
@@ -331,15 +371,28 @@ void onScoutBeacon(uint8_t srcAddr, const uint8_t* p, size_t plen, int64_t rxLoc
   if (g_settings.timeMode != TimeMode::Auto || plen < 13 || moving()) return;
   uint8_t kind = p[8] == KIND_GPS ? KIND_GPS : KIND_FREE;
   uint32_t id = (uint32_t)p[9] | (uint32_t)p[10] << 8 | (uint32_t)p[11] << 16 | (uint32_t)p[12] << 24;
+  int64_t remote = getI64(p) + (plen >= PAYLOAD_LEN ? getI64(p + 13) : 0);
+  int64_t d = remote - timebase::toNetwork(rxLocal);
+  if (id == myId() || (d <= STEP_US && d >= -STEP_US)) return;  // same time: the nets meet on the slot schedule anyway
+  if (s_st == St::Gps) {
+    if (kind == KIND_GPS) gpsSecondsCheck(remote, rxLocal, srcAddr);
+    return;
+  }
   uint8_t ourKind;
   uint32_t ourId;
   if (s_st == St::Follow) { ourKind = s_kind; ourId = s_id; }
   else if (s_st == St::Free) { ourKind = KIND_FREE; ourId = myId(); }
   else return;
-  if (id == myId() || id == ourId || !better(kind, id, ourKind, ourId)) return;
-  int64_t remote = getI64(p) + (plen >= PAYLOAD_LEN ? getI64(p + 13) : 0);
-  int64_t d = remote - timebase::toNetwork(rxLocal);
-  if (d <= STEP_US && d >= -STEP_US) return;  // same time: the nets meet on the slot schedule anyway
+  if (id == ourId) return;
+  if (ourKind == KIND_GPS) {
+    // Our net is on GPS time: only another GPS whole seconds earlier counts
+    // (our source has no leap-second count yet). Announce it; our source corrects.
+    int64_t a = -d;
+    int64_t k = (a + 500000) / 1000000, resid = a - k * 1000000;
+    if (kind != KIND_GPS || d > 0 || k < 1 || k > 30 || resid > 20000 || resid < -20000) return;
+  } else if (!better(kind, id, ourKind, ourId)) {
+    return;
+  }
   s_relayKind = kind;
   s_relayId = id;
   s_relayAddr = srcAddr;
