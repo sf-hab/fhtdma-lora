@@ -6,6 +6,7 @@
 #include "terminal.h"
 #include "radio.h"
 #include "config.h"
+#include <string.h>
 
 namespace timesrc {
 
@@ -79,6 +80,7 @@ void begin() {
 }
 
 // A time step the net's slot schedule can't absorb: start over with the new time.
+static uint32_t s_scoutHeard[4];  // time source IDs this scout has reported
 static void gpsTimeStarted() { s_gpsScoutUntilMs = (millis() + GPS_SCOUT_MS) | 1; }
 
 static void stepped(const char* why) {
@@ -212,6 +214,7 @@ static void maybeScout(uint32_t now) {
   if ((int32_t)(now - s_nextScoutMs) < 0 || radio::scouting()) return;
   s_nextScoutMs = now + 120000 + (uint32_t)random(0, 180000);
   s_scouts++;
+  memset(s_scoutHeard, 0, sizeof s_scoutHeard);
   radio::startScout(SCOUT_MS);
 }
 
@@ -385,12 +388,30 @@ bool handoverDue() {
          ((s_handoverLeft > 0 && !s_handoverDone) || (s_annLeft > 0 && !s_annDone));
 }
 
+// Report each other time source a scout hears once, with how far its time is
+// from ours, so a split net shows why it doesn't merge.
+static void scoutReport(uint32_t id, uint8_t kind, int64_t d) {
+  for (auto& x : s_scoutHeard) {
+    if (x == id) return;
+    if (!x) {
+      x = id;
+      int64_t a = d < 0 ? -d : d;
+      terminal::printAsync("* Scout heard time source ID %08lX (%s), %c%lld.%03lld s from this net's time%s",
+                           (unsigned long)id, kindName(kind), d < 0 ? '-' : '+', (long long)(a / 1000000),
+                           (long long)(a / 1000 % 1000),
+                           a <= STEP_US ? " (same time: the nets should meet)" : "");
+      return;
+    }
+  }
+}
+
 void onScoutBeacon(uint8_t srcAddr, const uint8_t* p, size_t plen, int64_t rxLocal) {
   if (g_settings.timeMode != TimeMode::Auto || plen < 13 || moving()) return;
   uint8_t kind = p[8] == KIND_GPS ? KIND_GPS : KIND_FREE;
   uint32_t id = (uint32_t)p[9] | (uint32_t)p[10] << 8 | (uint32_t)p[11] << 16 | (uint32_t)p[12] << 24;
   int64_t remote = getI64(p) + (plen >= PAYLOAD_LEN ? getI64(p + 13) : 0);
   int64_t d = remote - timebase::toNetwork(rxLocal);
+  if (id != myId()) scoutReport(id, kind, d);
   if (id == myId() || (d <= STEP_US && d >= -STEP_US)) return;  // same time: the nets meet on the slot schedule anyway
   if (s_st == St::Gps) {
     if (kind == KIND_GPS) gpsSecondsCheck(remote, rxLocal, srcAddr);

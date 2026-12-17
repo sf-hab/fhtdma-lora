@@ -974,7 +974,10 @@ static void onBeacon(uint8_t src, const uint8_t* p, size_t plen, int64_t slot) {
             for (auto& x : heard)
               if (!x.ms || (int32_t)(x.ms - h->ms) < 0) h = &x;
           }
+          bool fresh = !h->ms || h->id != mgrId || (int32_t)(now - h->ms) >= 30000;
           *h = {mgrId, now ? now : 1, slot};
+          if (fresh)
+            terminal::printAsync("* Heard manager %08lX (lower ID) once, stepping down if heard again in step", (unsigned long)mgrId);
           return;
         }
         for (auto& x : heard) x = {};
