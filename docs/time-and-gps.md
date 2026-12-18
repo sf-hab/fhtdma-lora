@@ -64,7 +64,11 @@ The `Time src:` line in `status` counts scouts and nets joined.
 count until it has received the current one from the satellites, which can take up to
 12.5 minutes after a cold start. Until then its time is a few whole seconds ahead (3 s on
 a NEO-6M), so two GPS boards can end up on different schedules and form two nets. For 25
-minutes after a node gets GPS time, its net scouts as well. A node on its own GPS that
+minutes after a node gets GPS time, its net scouts as well, and after that its members
+still scout every 10 to 20 minutes, since a board can drop out and come back on other
+time at any point. A manager with nobody else on its net scouts every 2 to 5 minutes,
+whatever its time. Each scout prints the other time sources it heard and how far their
+time is from this net's (`* Scout heard time source ...`). A node on its own GPS that
 hears another GPS source whole seconds earlier takes those seconds off its GPS time and
 rejoins (`* GPS time here is 3 s ahead ...`); when its own GPS later gets the leap-second
 count and jumps back, the correction is dropped again without another step. A member

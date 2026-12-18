@@ -195,8 +195,9 @@ static void followRelayed(const char* why) {
   follow(s_relayKind, s_relayId, s_relayAddr, timebase::toNetwork(local) + s_relayDelta, local, why);
 }
 
-// Scout now and then while the net runs on free-running time: a member (it
-// misses only its own slots), or a manager with nobody else on its net.
+// Scout now and then: members of a free-running net every 2-5 min, members of
+// a GPS net every 2-5 min for its first 25 min and every 10-20 min after, and
+// a manager with nobody else on its net every 2-5 min whatever its time.
 static void maybeScout(uint32_t now) {
   bool freeNet = (s_st == St::Follow && s_kind == KIND_FREE) || s_st == St::Free ||
                  (s_gpsScoutUntilMs && (int32_t)(now - s_gpsScoutUntilMs) < 0);
@@ -211,11 +212,18 @@ static void maybeScout(uint32_t now) {
     loneSinceMs = 0;
   }
   bool lone = loneSinceMs && (int32_t)(now - loneSinceMs) > 60000;
-  bool may = freeNet && g_settings.hop && timebase::synced() && !moving() && (r == net::Role::Member || lone);
+  // A GPS net keeps scouting after its first 25 min, slowly: two GPS nets
+  // whole seconds apart never meet on the slot schedule, and only a scout
+  // finds the other one. A manager alone always scouts: it has nobody to lose.
+  bool gpsNet = !freeNet && (s_st == St::Gps || (s_st == St::Follow && s_kind == KIND_GPS));
+  bool may = (freeNet || gpsNet || lone) && g_settings.hop && timebase::synced() && !moving() &&
+             (r == net::Role::Member || lone);
   if (!may) return;
   if (!s_nextScoutMs) { s_nextScoutMs = now + 30000 + (uint32_t)random(0, 90000); return; }
   if ((int32_t)(now - s_nextScoutMs) < 0 || radio::scouting()) return;
-  s_nextScoutMs = now + 120000 + (uint32_t)random(0, 180000);
+  bool slow = !freeNet && !lone;
+  s_nextScoutMs = slow ? now + 600000 + (uint32_t)random(0, 600000)   // 10-20 min
+                       : now + 120000 + (uint32_t)random(0, 180000);  // 2-5 min
   s_scouts++;
   memset(s_scoutHeard, 0, sizeof s_scoutHeard);
   radio::startScout(SCOUT_MS);
