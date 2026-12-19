@@ -71,6 +71,14 @@ td:first-child{font-weight:700}
 .keys button.act{background:var(--ink);color:var(--bg)}
 .keys button.act small{color:inherit;opacity:.7}
 .lab{font-size:13px;font-weight:700;color:var(--mute);margin:16px 0 6px}
+details.drop{border:2px solid var(--ink);border-radius:6px;margin-top:10px;padding:0 10px}
+details.drop summary{min-height:44px;display:flex;align-items:center;font-weight:700;cursor:pointer;list-style:none}
+details.drop summary::-webkit-details-marker{display:none}
+details.drop summary::before{content:"▸";margin-right:8px;transition:transform .15s}
+details.drop[open] summary::before{transform:rotate(90deg)}
+details.drop summary span{margin-left:auto;font-weight:400;font-size:13px;color:var(--mute)}
+details.drop .gps{margin:0 0 10px}details.drop table{margin-bottom:10px}
+@media (prefers-reduced-motion:reduce){details.drop summary::before{transition:none}}
 #out{background:var(--card);border-radius:6px;padding:8px;min-height:60px;max-height:50vh;overflow:auto}
 pre{margin:0;font:12.5px/1.35 ui-monospace,"Cascadia Mono",Menlo,Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
 /* log */
@@ -134,6 +142,11 @@ dialog::backdrop{background:#0008}
       <button data-c="audio">Audio<small>mic, PTT</small></button>
       <button data-c="help">Help<small>commands</small></button>
     </div>
+    <details class="drop" id="dWho"><summary>Who result <span id="dWhoT"></span></summary>
+      <table><thead><tr><th>Call</th><th class="n">Slot</th><th class="n">Heard</th><th>Dist</th></tr></thead><tbody id="dWhoB"></tbody></table>
+      <p class="hint" id="dWhoE">Tap Who to fill this in.</p></details>
+    <details class="drop" id="dGps"><summary>GPS result <span id="dGpsT"></span></summary>
+      <dl class="gps" id="dGpsB"><dt>Fix</dt><dd>Tap GPS to fill this in.</dd></dl></details>
     <div class="lab">Modes</div>
     <div class="keys">
       <button id="kText">Text mode<small id="kTextS">off</small></button>
@@ -473,13 +486,20 @@ function logText() { return logLines.map(e => `${hhmmss(e.t)} ${e.s}`).join('\n'
 function drawNodes() {
   $('noNodes').style.display = nodes.length ? 'none' : '';
   if (!nodes.length) $('noNodes').textContent = 'Directory empty: no nodes heard yet.';
-  $('nodes').innerHTML = nodes.map(n => `<tr class="${n.me ? 'me' : ''}" data-call="${esc(n.call)}"><td>${esc(n.call)}${n.role ? `<div class="role">${esc(n.role)}</div>` : ''}</td><td class="n">${n.slot < 0 ? '–' : n.slot}</td><td class="n">${n.heard} s</td><td>${esc(n.dist)}</td></tr>`).join('');
+  $('nodes').innerHTML = $('dWhoB').innerHTML = nodes.map(n => `<tr class="${n.me ? 'me' : ''}" data-call="${esc(n.call)}"><td>${esc(n.call)}${n.role ? `<div class="role">${esc(n.role)}</div>` : ''}</td><td class="n">${n.slot < 0 ? '–' : n.slot}</td><td class="n">${n.heard} s</td><td>${esc(n.dist)}</td></tr>`).join('');
+  $('dWhoE').style.display = nodes.length ? 'none' : '';
+  if (!nodes.length) $('dWhoE').textContent = 'Directory empty: no nodes heard yet.';
+  $('dWhoT').textContent = `${nodes.length} node${nodes.length === 1 ? '' : 's'} · ${hhmmss(new Date())}`;
   const me = nodes.find(n => n.me); if (me) myCall = me.call;
   const cur = $('to').value;
   $('to').innerHTML = '<option value="">All</option>' + nodes.filter(n => !n.me).map(n => `<option>${esc(n.call)}</option>`).join('');
   if ([...$('to').options].some(o => o.value === cur)) $('to').value = cur;
 }
-function drawGps(rows) { $('gps').innerHTML = rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join(''); }
+function drawGps(rows) {
+  $('gps').innerHTML = $('dGpsB').innerHTML = rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('');
+  const fix = (rows.find(r => r[0] === 'Fix') || [])[1] || '';
+  $('dGpsT').textContent = `${/^yes/.test(fix) ? 'fix' : 'no fix'} · ${hhmmss(new Date())}`;
+}
 function drawModes() {
   $('kMonS').textContent = monitor == null ? 'on/off' : monitor ? 'on: all @CALL texts' : 'off: mine only';
   $('kMon').classList.toggle('act', !!monitor);
@@ -519,6 +539,8 @@ function cmd(c, show = true) {
     lastSent = c;
     capture = show ? [] : null;
     if (show) { $('outP').classList.remove('hint'); $('outP').textContent = '> ' + c + '\n…'; }
+    if (show && c === 'who') $('dWho').open = true;
+    if (show && c === 'gps') $('dGps').open = true;
     await sendRaw(c + '\r');
     await sleep(250);
   });
@@ -621,6 +643,7 @@ $('raw').onkeydown = e => { if (e.key === 'Enter') $('bRaw').onclick(); };
 $('bSend').onclick = sendText;
 $('txt').onkeydown = e => { if (e.key === 'Enter') sendText(); };
 $('txt').oninput = count; $('to').onchange = () => { count(); $('txt').placeholder = $('to').value ? `Direct text to ${$('to').value}` : 'Text to the net'; };
+$('dWhoB').onclick = e => $('nodes').onclick(e);
 $('nodes').onclick = e => {
   const tr = e.target.closest('tr'); if (!tr || tr.classList.contains('me')) return;
   $('to').value = tr.dataset.call; $('to').onchange(); tab('texts'); $('txt').focus();
