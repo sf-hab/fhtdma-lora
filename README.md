@@ -3,7 +3,7 @@
 Firmware for a frequency-hopped TDMA LoRa network: US 902-928 MHz under FCC Part 15.247,
 or the 33 cm and 70 cm amateur bands under Part 97. Time comes from GPS (PPS) where a
 node has it, and otherwise from a node the net chooses as its time source. Current
-version: **0.29.0**.
+version: **0.30.9**.
 
 | Board | Radio | PlatformIO env |
 |-------|-------|----------------|
@@ -180,6 +180,12 @@ a Command Prompt in this folder, e.g. `.\send_all.bat set netmode managed` or
 each one's terminal and prints each reply. `-Ports COM3,COM5` picks the ports yourself.
 Close PuTTY first (an open port shows as busy). Settings save on each board as usual;
 per-board settings such as `set mycall` still need one board at a time.
+
+**Log every board (Windows):** `.\log_all.bat` records every board's terminal, with
+timestamps, to `logs\<date_time>\` (one `COMx.log` per board plus `all.log` with all boards
+in time order) and asks each board for `who` and `status` every 5 minutes
+(`-EveryMin 2` to change it, `0` never). Lines starting with `*` or `!` also show on screen.
+Close PuTTY first. Ctrl+C stops it; send the folder when reporting a bench problem.
 
 **Commands from a text file:** `.\send_all.bat -File net.txt` sends every line of the file
 to every board, in order (one serial session per board). Blank lines and anything after `#`

@@ -997,8 +997,21 @@ static void printScan(bool all) {
   for (int i = 0; i < nch; i++) total += cs[i].slots;
   Serial.printf("Channel survey: %lu quiet slots measured on %d channels, busy = above %.0f dBm or another LoRa net heard%s\r\n",
                 (unsigned long)total, nch, thr, g_settings.survey ? "" : " (survey off: set survey on)");
+  const radio::Counters& rc = radio::counters();
+  unsigned long ended = (unsigned long)(rc.svMeasured + rc.svOwnNet + rc.svNoReading);
+  if (ended)
+    Serial.printf("Slots since boot: %lu measured, %lu not counted (we sent, heard our own net, or retune failed), %lu with no reading (radio not listening)\r\n",
+                  (unsigned long)rc.svMeasured, (unsigned long)rc.svOwnNet, (unsigned long)rc.svNoReading);
   if (!total) {
-    Serial.print("(nothing yet: the survey runs while hopping)\r\n");
+    // Say why nothing has been measured.
+    if (!g_settings.survey) Serial.print("Nothing measured: the survey is off (set survey on).\r\n");
+    else if (survey::active()) Serial.print("Nothing measured: the drive survey is running (survey off to go back).\r\n");
+    else if (!g_settings.hop) Serial.print("Nothing measured: hopping is off (set hop on). The survey runs only on the slot schedule.\r\n");
+    else if (g_settings.timeMode == TimeMode::Local) Serial.print("Nothing measured: set time local has no slots. Use set time auto.\r\n");
+    else if (!timebase::synced()) Serial.print("Nothing measured: no time sync yet, so the node isn't on the slot schedule. Check the Time src line in status (GPS fix, or a time source in range).\r\n");
+    else if (!ended) Serial.print("Nothing measured yet: the node has just started hopping. Try again in a few seconds.\r\n");
+    else if (g_settings.powerSave) Serial.print("Nothing measured: power save keeps the radio off in idle slots (set powersave off).\r\n");
+    else Serial.print("Nothing measured: every slot was busy with our own net or the radio wasn't listening (see the counts above).\r\n");
     return;
   }
   // Map, one character per channel: ' ' no data, . <1% busy, - <5%, + <20%, # 20% or more.

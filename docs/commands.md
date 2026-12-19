@@ -10,6 +10,7 @@ help                 command list
 status               firmware, net, power, band, radio, time, hopping, texts, voice
 set                  all current settings
 who                  nodes on the net: call sign, address, slot, role, last heard, distance
+                     (a member drops nodes the manager's directory no longer lists)
 stats [reset]        per-node packet counts, loss, RSSI, time error; failed retunes; packets by type
 gps                  GPS time, fix, satellites, PPS
 pos                  my position and every position report heard

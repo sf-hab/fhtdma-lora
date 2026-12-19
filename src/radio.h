@@ -23,6 +23,7 @@ struct RxInfo {
   int64_t rxDoneLocalUs;
   int64_t slot;  // -1 when not hopping
   uint8_t channel;
+  bool scout;    // heard while scouting for another net's time (startScout)
 };
 
 using RxHandler = void (*)(const uint8_t* data, size_t len, const RxInfo& info);
@@ -35,6 +36,13 @@ using SlotFiller = size_t (*)(SlotKind kind, int64_t slot, uint8_t* buf, size_t 
 
 bool begin();
 void loop();  // call from the main loop: delivers received packets
+
+// Scout for another net on the same call sign but on different time (time mode
+// auto): leave the slot schedule for ms and listen on the acquisition channel,
+// where every time source sends a beacon once per 127-slot epoch. Nothing is
+// sent meanwhile; packets heard come with RxInfo.scout set.
+void startScout(uint32_t ms);
+bool scouting();
 
 // Queue a packet. If stampOffset >= 0, an int64 network time stamp of the
 // expected end of transmission is written there just before sending.
@@ -73,6 +81,9 @@ struct Counters {
   uint32_t retuneRetry;   // setFrequency failed once (retried from standby)
   uint32_t retuneFail;    // failed again: slot kept silent
   uint32_t radioResets;   // 3 failed retunes in a row: radio set up again
+  uint32_t svMeasured;    // scan survey: slots measured
+  uint32_t svOwnNet;      // slots not counted: we sent, heard our own net, or a retune failed
+  uint32_t svNoReading;   // slots not counted: radio wasn't listening (no RSSI reading)
 };
 
 // Idle-time survey of each hop channel (slots where our net was quiet).

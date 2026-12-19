@@ -17,17 +17,31 @@ Every node of a net needs the same time to within a millisecond or so, because s
 free-running one, and between two of the same kind the lower permanent ID wins.
 
 - A node with a GPS fix and steady PPS uses its own GPS, which gives UTC. If no better GPS
-  source is heard, it sends time beacons, so nodes without GPS can follow it.
+  source is heard, it sends time beacons, so nodes without GPS can follow it. At start it
+  still listens for `set listen` seconds first, so it joins a net that is already running
+  (and then hands it over to UTC, below) instead of starting a second one.
 - A node without GPS follows the best source whose beacons it hears.
-- A node that hears no source within `set listen` seconds (default 20) after start becomes
-  the time source itself, running on its own crystal (free-running).
+- A node without GPS that hears no source after start becomes the time source itself,
+  running on its own crystal (free-running). It listens at least 47 s first (`set listen`
+  if longer): a running net reaches the acquisition channel once an epoch (15.24 s), and
+  3 epochs make missing it unlikely.
 - A free-running source that hears a better source gives way and follows it.
 - If the source goes quiet for 25 s, its followers keep their time (holdover). After a
   random wait of up to 15 s, one of them takes over as the source with that same time,
-  so the net carries on.
-- If a node gets its own GPS fix while the net runs on free-running time, it sends UTC
-  in two time beacons in its own slots, then the whole net moves to UTC. This is one time
-  step: every node rejoins the net once (about half a minute).
+  so the net carries on. A GPS source that goes quiet is replaced by another GPS node of
+  the net, which starts sending time beacons after the same 25 s; followers without GPS
+  hold its time for up to 10 minutes meanwhile and follow only a GPS source, so a node
+  without GPS never splits a GPS net onto free-running time. The node sending the net's
+  time beacons doesn't scout (unless it is a manager alone).
+- The net moves from free-running time to UTC by a GPS handover, so it doesn't matter
+  that nodes came up before any GPS locked:
+  - a node that gets its own GPS fix sends UTC in two time beacons in its own slots, and
+    the free-running source passes that on in its next 3 time beacons, so nodes out of
+    range of the GPS node step too;
+  - if the free-running source itself gets the fix, it sends UTC in its next 4 time
+    beacons, then switches.
+
+  This is one time step: every node rejoins the net once (about half a minute).
 
 `status` shows the choice on the `Time src:` line: following which node, own GPS (and
 whether it sends the beacons), or time source (free-running). The `Time mode:` line shows
@@ -41,12 +55,45 @@ learned crystal error.
 Part 15.247). A source skips about 1 beacon in 8 to listen for another source. In `gps`
 mode there are no beacon slots.
 
+**Two nets that started apart join up.** Two groups that came up on different time (say
+two time sources started before they heard each other) never hear each other on the slot
+schedule, so `who` shows a different net on each group. While a net runs on free-running
+time, its members (or a manager with nobody else on its net) now and then leave the slot
+schedule for one epoch (about 17 s, every 2 to 5 minutes) and listen on the acquisition
+channel, where every time source sends a beacon once per epoch. A node that finds a better
+source there (GPS beats free-running, then the lower ID) announces it in 3 beacons in its
+own slots, its time source passes that on, and the whole net steps to the other net's time
+and joins it: one rejoin, about half a minute. A scouting member only misses its own slots.
+The `Time src:` line in `status` counts scouts and nets joined.
+
+**GPS boards a few seconds apart.** A u-blox GPS reports UTC with a built-in leap-second
+count until it has received the current one from the satellites, which can take up to
+12.5 minutes after a cold start. Until then its time is a few whole seconds ahead (3 s on
+a NEO-6M), so two GPS boards can end up on different schedules and form two nets. For 25
+minutes after a node gets GPS time, its net scouts as well, and after that its members
+still scout every 10 to 20 minutes, since a board can drop out and come back on other
+time at any point. A manager with nobody else on its net scouts every 2 to 5 minutes,
+whatever its time. Each scout prints the other time sources it heard and how far their
+time is from this net's (`* Scout heard time source ...`). A node on its own GPS that
+hears another GPS source whole seconds earlier takes those seconds off its GPS time and
+rejoins (`* GPS time here is 3 s ahead ...`); when its own GPS later gets the leap-second
+count and jumps back, the correction is dropped again without another step. A member
+whose GPS source is the one ahead announces the earlier source, and the source corrects.
+A node that joined a GPS-timed net and then gets its own GPS fix moves to its own GPS
+time only if it agrees with the net's. If its GPS is whole seconds ahead it takes those
+seconds off first; any other difference keeps it on the net's time
+(`* This node's GPS time is ... s from the net's: staying on the net's time`).
+A manager steps down for a manager with a lower ID only after hearing it twice, a whole
+number of its frames apart, so a manager on other time heard by chance doesn't break up
+a working net.
+
 **Limits.**
 - Free-running time isn't UTC, so two nets on free-running time aren't aligned with each
   other. That is fine for independent nets. Orthogonal nets (`set group`) need GPS, or
   one source heard by all of them.
 - Time reaches only nodes that hear the source directly. A node out of range of every
-  source starts a time source of its own, and with it a separate net.
+  source starts a time source of its own, and with it a separate net (it joins up again
+  once the nets are in range, see above).
 - A tracker with `set powersave on` runs its GPS in power save mode, so it follows the
   net's time instead of using its own PPS.
 

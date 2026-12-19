@@ -153,7 +153,7 @@ Every node of a net should run the same firmware version.
 
 ## Busy channels: survey and listen before talk
 
-While hopping, every node measures each slot's channel three times (30, 75 and 120 ms into
+While hopping, every node measures each slot's channel three times (30, 75 and 105 ms into
 the slot). Slots where it transmitted or heard its own net don't count; the rest show what
 else is on the band: repeaters, other LoRa systems, other nets of ours. A packet from another
 LoRa net marks its slot busy whatever its level. `scan` shows the result:
@@ -168,6 +168,11 @@ map 0         10        20        30  ...
 
 `scan all` lists every channel, `scan reset` starts over. Map: `.` under 1% busy, `-` under
 5%, `+` under 20%, `#` 20% or more.
+
+A second line counts the slots since boot: measured, not counted (this node sent, heard its own
+net, or a retune failed) and no reading (the radio wasn't listening). When nothing has been
+measured, `scan` says why: survey off, drive survey running, hopping off, `set time local`, no
+time sync yet (see the `Time src:` line in `status`), or power save.
 
 Listen before talk: about 1.5 ms into each slot it may send in, a node reads the channel
 once more. If it is above `set lbt` (default -90 dBm), it stays quiet and keeps the packet

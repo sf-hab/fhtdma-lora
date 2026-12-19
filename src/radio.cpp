@@ -154,7 +154,9 @@ static float s_svMax = -200.0f;
 static uint8_t s_svN = 0;          // samples taken this slot
 static bool s_svForeign = false;   // heard another net's packet
 static uint8_t s_svCh = 0;
-static const int32_t SV_AT_US[3] = {30000, 75000, 120000};
+// Readings at 1/4, 5/8 and 7/8 of the slot: all inside it, where another
+// user's packet would be on the air.
+static const int32_t SV_AT_US[3] = {SLOT_US / 4, SLOT_US * 5 / 8, SLOT_US * 7 / 8};
 
 static float instRssi() {
 #ifdef RADIO_SX1262
@@ -183,7 +185,12 @@ static bool channelClear(int64_t slotStartNet) {
   return false;
 }
 
-static void surveyCommit() {
+static void surveyCommit(bool slotEnded = true) {
+  if (slotEnded && s_hopping && g_settings.survey) {
+    if (!s_svN) s_counters.svNoReading++;
+    else if (s_svExclude) s_counters.svOwnNet++;
+    else s_counters.svMeasured++;
+  }
   if (s_svN && !s_svExclude && s_svCh < 127) {
     // 70 cm: hop channels share 10 frequencies, so count by frequency.
     ChanStat& c = s_chan[g_settings.band == Band::Ham70 ? s_svCh % CH70_COUNT : s_svCh];
@@ -269,6 +276,9 @@ static void startTx(TxItem& it) {
 }
 
 static volatile bool s_inSurvey = false;
+static volatile bool s_scouting = false;
+static volatile uint32_t s_scoutMs = 0;    // wanted: scout this long (0 = no)
+static int64_t s_scoutUntil = 0;            // local us
 
 static void handleIrq() {
   if (!s_irq) return;
@@ -302,6 +312,7 @@ static void handleIrq() {
     it.info.rxDoneLocalUs = t;
     it.info.slot = s_hopping ? s_curSlot : -1;
     it.info.channel = s_curChannel;
+    it.info.scout = s_scouting;
     startRx();
     if (st == RADIOLIB_ERR_NONE) {
       s_counters.rxOk++;
@@ -690,7 +701,7 @@ static void enterSurvey() {
   xQueueReset(s_txQueue);
   s_hopping = false;
   s_curSlot = -1;
-  surveyCommit();  // drop the idle-time survey's unfinished slot
+  surveyCommit(false);  // drop the idle-time survey's unfinished slot
   // Part 97: the survey sends nothing, so give the end-of-traffic ID now.
   if (bandIsHam(g_settings.band) && s_txSinceId && myCallIsSet()) {
     if (g_settings.stationId != StationId::Lora) {
@@ -780,6 +791,39 @@ static void surveyDwell() {
   vTaskDelay(1);  // let core 0's idle task run between dwells
 }
 
+void startScout(uint32_t ms) {
+  s_scoutMs = ms;
+  if (s_task) xTaskNotifyGive(s_task);
+}
+bool scouting() { return s_scouting || s_scoutMs; }
+
+// Radio task: one pass of scouting. Returns false once the scout is over.
+static bool runScout() {
+  if (!s_scouting) {
+    if (s_state == State::Tx) waitTxDone(300);
+    if (s_state == State::Tx) {
+      s_radio.standby();
+      s_state = State::Idle;
+      digitalWrite(PIN_LED, LED_OFF);
+    }
+    surveyCommit(false);
+    s_hopping = false;  // the slot schedule retunes when we come back
+    s_curSlot = -1;
+    s_scoutUntil = timebase::localUs() + (int64_t)s_scoutMs * 1000;
+    s_scoutMs = 0;
+    s_scouting = true;
+    tune(g_settings.channel);
+    startRx();
+  }
+  if (timebase::localUs() >= s_scoutUntil) {
+    s_scouting = false;
+    return false;
+  }
+  if (s_state == State::Idle) startRx();
+  ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(5));
+  return true;
+}
+
 static void radioTask(void*) {
   esp_task_wdt_add(nullptr);  // reset below every pass; the longest wait is one slot
   for (;;) {
@@ -795,6 +839,7 @@ static void radioTask(void*) {
         continue;
       }
     }
+    if ((s_scoutMs || s_scouting) && runScout()) continue;
     bool slotted = g_settings.hop && timebase::synced() && g_settings.timeMode != TimeMode::Local;
     if (slotted) runSlotted();
     else runUnslotted();

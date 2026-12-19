@@ -138,15 +138,33 @@ void syncFromBeacon(int64_t remoteUs, int64_t local) {
   applyOffset(remoteUs - local, local);
 }
 
+static int s_gpsFixSecs = 0;
+static int64_t s_ppsRawUtc = 0;  // last PPS edge's UTC as the GPS reported it
+void addGpsSecondsFix(int secs) { s_gpsFixSecs += secs; if (s_gpsFixSecs < 0) s_gpsFixSecs = 0; }
+int gpsSecondsFix() { return s_gpsFixSecs; }
+
 void syncFromPps(int64_t utcUs, int64_t local) {
   int64_t gap = local - s_ppsLocal;
-  s_ppsRun = (s_ppsLocal >= 0 && gap > 900000 && gap < 1100000) ? s_ppsRun + 1 : 1;
+  // The next edge of a run: whole seconds later. An NMEA sentence lost to noise
+  // (a bad checksum) skips a pairing; that mustn't make the PPS look unsteady.
+  int64_t secs = (gap + 500000) / 1000000;
+  int64_t off = gap - secs * 1000000;
+  bool next = s_ppsLocal >= 0 && secs >= 1 && secs <= 5 && off > -100000 && off < 100000;
+  // The GPS jumped back by whole seconds between two edges: it got the leap-second
+  // count. Whatever we had taken off for that is no longer needed.
+  if (next && s_gpsFixSecs) {
+    int64_t d = utcUs - (s_ppsRawUtc + secs * 1000000);
+    if (d <= -1000000) addGpsSecondsFix((int)(d / 1000000));
+  }
+  s_ppsRawUtc = utcUs;
+  utcUs -= (int64_t)s_gpsFixSecs * 1000000;
+  s_ppsRun = next ? s_ppsRun + 1 : 1;
   s_ppsUtc = utcUs;
   s_ppsLocal = local;
   if (g_settings.timeMode == TimeMode::Gps || autoFrom(Src::Pps)) applyOffset(utcUs - local, local);
 }
 
-bool ppsFresh() { return s_ppsLocal >= 0 && s_ppsRun >= 3 && localUs() - s_ppsLocal < 1500000; }
+bool ppsFresh() { return s_ppsLocal >= 0 && s_ppsRun >= 3 && localUs() - s_ppsLocal < 3500000; }
 int64_t ppsUtcAt(int64_t local) { return s_ppsUtc + (local - s_ppsLocal); }
 
 uint32_t syncAgeMs() {
