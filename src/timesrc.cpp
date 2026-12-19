@@ -184,6 +184,34 @@ static void gpsSecondsCheck(int64_t remote, int64_t rxLocal, uint8_t addr) {
   }
 }
 
+// We follow a GPS-timed net and our own GPS now has time too. Take it over only
+// if it agrees with the net's: stepping away from a working net leaves this
+// node on a net of its own. Our GPS whole seconds ahead (no leap-second count
+// yet): take those seconds off, and the next PPS edge agrees. Any other
+// difference: stay on the net's time; its source corrects itself in time.
+static bool gpsAgreesWithNet(uint32_t now) {
+  int64_t local = timebase::localUs();
+  int64_t err = timebase::ppsUtcAt(local) - timebase::toNetwork(local);  // ours minus the net's
+  if (err <= STEP_US && err >= -STEP_US) return true;
+  static uint32_t saidMs = 0, fixedMs = 0;
+  int64_t a = err < 0 ? -err : err;
+  int64_t k = (a + 500000) / 1000000, resid = a - k * 1000000;
+  bool whole = k >= 1 && k <= 30 && resid <= 20000 && resid >= -20000;
+  if (whole && err > 0 && (!fixedMs || (int32_t)(now - fixedMs) > 5000)) {
+    fixedMs = now ? now : 1;
+    timebase::addGpsSecondsFix((int)k);
+    terminal::printAsync("* GPS time here is %d s ahead of the net's: this GPS hasn't got the leap-second count yet, correcting",
+                         (int)k);
+    return false;
+  }
+  if (!saidMs || (int32_t)(now - saidMs) > 300000) {
+    saidMs = now ? now : 1;
+    terminal::printAsync("* This node's GPS time is %c%lld.%03lld s from the net's: staying on the net's time",
+                         err < 0 ? '-' : '+', (long long)(a / 1000000), (long long)(a / 1000 % 1000));
+  }
+  return false;
+}
+
 static bool moving() { return s_relayLeft || s_relayDone || s_annLeft || s_annDone || s_handoverLeft || s_handoverDone; }
 
 // Follow the better source we passed on or announced, on its time.
@@ -260,7 +288,10 @@ void loop() {
         break;
       }
       if (havePps && !s_annLeft) {
-        if (s_kind == KIND_GPS) { goGps(); break; }  // same UTC: no step
+        if (s_kind == KIND_GPS) {
+          if (gpsAgreesWithNet(now)) goGps();  // same UTC: no step
+          break;
+        }
         if (!s_handoverLeft) {
           s_handoverLeft = HANDOVER_OWN;
           if (sayIt) terminal::printAsync("* GPS locked while the net runs on free-running time: announcing UTC in my next slots");

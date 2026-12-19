@@ -73,6 +73,10 @@ hears another GPS source whole seconds earlier takes those seconds off its GPS t
 rejoins (`* GPS time here is 3 s ahead ...`); when its own GPS later gets the leap-second
 count and jumps back, the correction is dropped again without another step. A member
 whose GPS source is the one ahead announces the earlier source, and the source corrects.
+A node that joined a GPS-timed net and then gets its own GPS fix moves to its own GPS
+time only if it agrees with the net's. If its GPS is whole seconds ahead it takes those
+seconds off first; any other difference keeps it on the net's time
+(`* This node's GPS time is ... s from the net's: staying on the net's time`).
 A manager steps down for a manager with a lower ID only after hearing it twice, a whole
 number of its frames apart, so a manager on other time heard by chance doesn't break up
 a working net.

@@ -351,6 +351,24 @@ int main() {
     CHECK(timebase::source() == timebase::Src::Pps, "not on GPS with a noisy line");
   }
 
+  printf("17. following a GPS net, own GPS locks: takes it over only if it agrees\n");
+  for (int c = 0; c < 3; c++) {
+    const int64_t NET = UTC + 55500000;                     // the net's GPS time minus local
+    const int64_t OFF[3] = {0, -3000000, 3000000};           // ours: same, 3 s behind, 3 s ahead
+    timebase::reset();
+    timesrc::begin();
+    run(7000000);  // the last test's PPS goes stale
+    beacon(0, 0x10000000, g_localUs + NET);
+    CHECK(timebase::source() == timebase::Src::Beacon, "case %d: didn't follow the GPS net", c);
+    int r0 = restarts;
+    for (int i = 0; i < 12; i++) { run(1000000); pps(g_localUs + NET + OFF[c]); beacon(0, 0x10000000, timebase::nowUs()); }
+    int64_t err = timebase::nowUs() - (g_localUs + NET);
+    if (c == 1) CHECK(timebase::source() == timebase::Src::Beacon, "case 1: left the net for a GPS 3 s behind");
+    else CHECK(timebase::source() == timebase::Src::Pps, "case %d: not on own GPS", c);
+    CHECK(restarts == r0, "case %d: rejoined (%d restarts)", c, restarts - r0);
+    CHECK(err < 5000 && err > -5000, "case %d: off the net's time by %lld us", c, (long long)err);
+  }
+
   printf("%s\n", fails ? "FAILED" : "ALL PASSED");
   return fails ? 1 : 0;
 }
