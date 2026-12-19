@@ -180,6 +180,12 @@ each one's terminal and prints each reply. `-Ports COM3,COM5` picks the ports yo
 Close PuTTY first (an open port shows as busy). Settings save on each board as usual;
 per-board settings such as `set mycall` still need one board at a time.
 
+**Log every board (Windows):** `.\log_all.bat` records every board's terminal, with
+timestamps, to `logs\<date_time>\` (one `COMx.log` per board plus `all.log` with all boards
+in time order) and asks each board for `who` and `status` every 5 minutes
+(`-EveryMin 2` to change it, `0` never). Lines starting with `*` or `!` also show on screen.
+Close PuTTY first. Ctrl+C stops it; send the folder when reporting a bench problem.
+
 **Commands from a text file:** `.\send_all.bat -File net.txt` sends every line of the file
 to every board, in order (one serial session per board). Blank lines and anything after `#`
 are skipped. A line that is only a frequency or a range (`927.5`, `903.0-903.6`) is sent as
