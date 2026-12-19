@@ -28,7 +28,11 @@ free-running one, and between two of the same kind the lower permanent ID wins.
 - A free-running source that hears a better source gives way and follows it.
 - If the source goes quiet for 25 s, its followers keep their time (holdover). After a
   random wait of up to 15 s, one of them takes over as the source with that same time,
-  so the net carries on.
+  so the net carries on. A GPS source that goes quiet is replaced by another GPS node of
+  the net, which starts sending time beacons after the same 25 s; followers without GPS
+  hold its time for up to 10 minutes meanwhile and follow only a GPS source, so a node
+  without GPS never splits a GPS net onto free-running time. The node sending the net's
+  time beacons doesn't scout (unless it is a manager alone).
 - The net moves from free-running time to UTC by a GPS handover, so it doesn't matter
   that nodes came up before any GPS locked:
   - a node that gets its own GPS fix sends UTC in two time beacons in its own slots, and

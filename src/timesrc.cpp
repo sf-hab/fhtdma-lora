@@ -14,6 +14,10 @@ enum class St : uint8_t { Listen, Follow, Gps, Free };
 static const uint8_t KIND_GPS = 0, KIND_FREE = 1;
 static const uint32_t LOST_MS = 25000;        // source not heard this long: lost
 static const uint32_t TAKEOVER_MAX_MS = 15000; // random wait before taking over
+// A lost GPS source: hold its time this long (a crystal drifts ~1 ms in 15 min)
+// and take over only a GPS source meanwhile. Another GPS node in the net starts
+// beaconing within LOST_MS; a free-running takeover would split the net.
+static const uint32_t GPS_HOLD_MS = 10u * 60u * 1000u;
 static const int64_t STEP_US = 5000;          // bigger time changes: rejoin the net
 
 static St s_st = St::Listen;
@@ -233,6 +237,7 @@ static void followRelayed(const char* why) {
 // a GPS net every 2-5 min for its first 25 min and every 10-20 min after, and
 // a manager with nobody else on its net every 2-5 min whatever its time.
 static void maybeScout(uint32_t now) {
+  bool source = beaconing();  // the net's time source: away 17 s, its followers lose it
   bool freeNet = (s_st == St::Follow && s_kind == KIND_FREE) || s_st == St::Free ||
                  (s_gpsScoutUntilMs && (int32_t)(now - s_gpsScoutUntilMs) < 0);
   net::Role r = net::role();
@@ -250,7 +255,7 @@ static void maybeScout(uint32_t now) {
   // whole seconds apart never meet on the slot schedule, and only a scout
   // finds the other one. A manager alone always scouts: it has nobody to lose.
   bool gpsNet = !freeNet && (s_st == St::Gps || (s_st == St::Follow && s_kind == KIND_GPS));
-  bool may = (freeNet || gpsNet || lone) && g_settings.hop && timebase::synced() && !moving() &&
+  bool may = (freeNet || gpsNet || lone) && (!source || lone) && g_settings.hop && timebase::synced() && !moving() &&
              (r == net::Role::Member || lone);
   if (!may) return;
   if (!s_nextScoutMs) { s_nextScoutMs = now + 30000 + (uint32_t)random(0, 90000); return; }
@@ -313,8 +318,10 @@ void loop() {
       }
       if (now - s_heardMs > LOST_MS) {
         if (!s_takeoverAt) {
-          s_takeoverAt = now + (uint32_t)random(0, TAKEOVER_MAX_MS) + 1;
-          terminal::printAsync("* Time source %s not heard for %lu s, holding time", net::nodeLabel(s_addr), (unsigned long)(LOST_MS / 1000));
+          uint32_t hold = s_kind == KIND_GPS ? GPS_HOLD_MS : 0;
+          s_takeoverAt = now + hold + (uint32_t)random(0, TAKEOVER_MAX_MS) + 1;
+          terminal::printAsync("* Time source %s not heard for %lu s, holding time%s", net::nodeLabel(s_addr),
+                               (unsigned long)(LOST_MS / 1000), hold ? " (up to 10 min for another GPS source)" : "");
         } else if ((int32_t)(now - s_takeoverAt) >= 0) {
           goFree("Time source lost");
         }
@@ -394,8 +401,9 @@ void onBeacon(uint8_t srcAddr, const uint8_t* p, size_t plen, int64_t rxLocal) {
         } else {
           timebase::syncFromBeacon(remote, rxLocal);
         }
-      } else if (better(kind, id, s_kind, s_id) || now - s_heardMs > LOST_MS) {
-        follow(kind, id, srcAddr, remote, rxLocal, ", a better source");
+      } else if (better(kind, id, s_kind, s_id) ||
+                 (now - s_heardMs > LOST_MS && (kind == KIND_GPS || s_kind != KIND_GPS || now - s_heardMs > GPS_HOLD_MS))) {
+        follow(kind, id, srcAddr, remote, rxLocal, better(kind, id, s_kind, s_id) ? ", a better source" : ", the last one went quiet");
       }
       break;
   }

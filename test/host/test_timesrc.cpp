@@ -371,6 +371,26 @@ int main() {
     CHECK(err < 5000 && err > -5000, "case %d: off the net's time by %lld us", c, (long long)err);
   }
 
+  printf("18. a no-GPS follower loses its GPS source: holds, ignores free-running, takes the next GPS\n");
+  timebase::reset();
+  timesrc::begin();
+  g_settings.powerSave = true;  // no own GPS
+  {
+    const int64_t NET = UTC + 7700000;
+    beacon(0, 0x10000000, g_localUs + NET);
+    run(70000000);  // source quiet 70 s
+    CHECK(!timesrc::beaconing() && timebase::source() == timebase::Src::Beacon, "went free-running 70 s after losing a GPS source");
+    beacon(1, 0x00000001, timebase::nowUs() + 1234567);
+    CHECK(timebase::source() == timebase::Src::Beacon && timebase::nowUs() - (g_localUs + NET) < 5000, "followed a free-running source");
+    int r0 = restarts;
+    beacon(0, 0x30000000, timebase::nowUs());  // another GPS node took over the beacons
+    for (int i = 0; i < 5; i++) { run(1000000); beacon(0, 0x30000000, timebase::nowUs()); }
+    CHECK(restarts == r0, "rejoined when the next GPS source took over");
+    run(30000000);
+    CHECK(!timesrc::beaconing(), "lost the new GPS source too early");
+  }
+  g_settings.powerSave = false;
+
   printf("%s\n", fails ? "FAILED" : "ALL PASSED");
   return fails ? 1 : 0;
 }
