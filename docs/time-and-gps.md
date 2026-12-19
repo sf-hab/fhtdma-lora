@@ -22,9 +22,10 @@ free-running one, and between two of the same kind the lower permanent ID wins.
   (and then hands it over to UTC, below) instead of starting a second one.
 - A node without GPS follows the best source whose beacons it hears.
 - A node without GPS that hears no source after start becomes the time source itself,
-  running on its own crystal (free-running). It listens at least 47 s first (`set listen`
-  if longer): a running net reaches the acquisition channel once an epoch (15.24 s), and
-  3 epochs make missing it unlikely.
+  running on its own crystal (free-running). It listens `set listen` (default 20 s) plus
+  5 epochs, about 96 s, first: a running net reaches the acquisition channel only once an
+  epoch (15.24 s), and GPS boards started at the same time begin beaconing only after
+  `set listen`. A net with no GPS at all therefore takes about 1.5 minutes to start.
 - A free-running source that hears a better source gives way and follows it.
 - If the source goes quiet for 25 s, its followers keep their time (holdover). After a
   random wait of up to 15 s, one of them takes over as the source with that same time,
@@ -75,10 +76,15 @@ still scout every 10 to 20 minutes, since a board can drop out and come back on 
 time at any point. A manager with nobody else on its net scouts every 2 to 5 minutes,
 whatever its time. Each scout prints the other time sources it heard and how far their
 time is from this net's (`* Scout heard time source ...`). A node on its own GPS that
-hears another GPS source whole seconds earlier takes those seconds off its GPS time and
-rejoins (`* GPS time here is 3 s ahead ...`); when its own GPS later gets the leap-second
+hears another GPS source 2 or more whole seconds earlier takes those seconds off its GPS
+time and rejoins (`* GPS time here is 3 s ahead ...`); when its own GPS later gets the leap-second
 count and jumps back, the correction is dropped again without another step. A member
 whose GPS source is the one ahead announces the earlier source, and the source corrects.
+Exactly 1 s apart is never corrected: a u-blox's built-in leap-second count is at least
+2 s out of date, so 1 s means one board paired its PPS edge with the wrong NMEA
+sentence. Each board now drops a pairing that disagrees with the one before it, and
+`gps` shows how far the net's time is from that board's own GPS, its leap-second fix and
+how many pairings it dropped (`Net:` line).
 A node that joined a GPS-timed net and then gets its own GPS fix moves to its own GPS
 time only if it agrees with the net's. If its GPS is whole seconds ahead it takes those
 seconds off first; any other difference keeps it on the net's time

@@ -18,15 +18,20 @@ static const uint32_t TAKEOVER_MAX_MS = 15000; // random wait before taking over
 // and take over only a GPS source meanwhile. Another GPS node in the net starts
 // beaconing within LOST_MS; a free-running takeover would split the net.
 static const uint32_t GPS_HOLD_MS = 10u * 60u * 1000u;
+// Smallest whole-second gap taken for a missing leap-second count: a u-blox's
+// built-in count is at least 2 s old (NEO-6M: 3 s). A 1 s gap is a pairing slip.
+static const int64_t LEAP_MIN_S = 2;
 static const int64_t STEP_US = 5000;          // bigger time changes: rejoin the net
 
 static St s_st = St::Listen;
 static uint32_t s_startMs = 0;
 static uint32_t s_jitterMs = 0;  // random extra listen before going free-running, picked once
-// Without GPS, listen at least 3 epochs before starting free-running: a node
-// listening on the acquisition channel hears a running net there once an epoch
-// (127 slots, 15.24 s), and starting a net of its own costs a merge later.
-static const uint32_t FREE_LISTEN_MIN_MS = 3u * 127u * (SLOT_US / 1000u) + 1000u;
+// Without GPS, listen `set listen` plus 5 epochs before starting free-running.
+// A node listening on the acquisition channel hears a running net there only
+// once an epoch (127 slots, 15.24 s); GPS boards booted at the same time only
+// start beaconing after `set listen`, and their first beacons may collide until
+// all but one stop. Starting a net of its own costs a merge minutes later.
+static const uint32_t FREE_LISTEN_EXTRA_MS = 5u * 127u * (SLOT_US / 1000u);
 static uint8_t s_kind = 0xFF;        // followed source
 static uint32_t s_id = 0;
 static uint8_t s_addr = 0xFF;
@@ -180,6 +185,17 @@ static void gpsSecondsCheck(int64_t remote, int64_t rxLocal, uint8_t addr) {
   int64_t resid = a - k * 1000000;
   if (k < 1 || k > 30 || resid > 20000 || resid < -20000) return;  // not a leap-second difference
   uint32_t now = millis();
+  if (k < LEAP_MIN_S) {
+    // 1 s: more likely a GPS time pairing slip on one board than a missing
+    // leap-second count (2 s or more on any u-blox). Neither side corrects.
+    static uint32_t saidMs = 0;
+    if (!saidMs || (int32_t)(now - saidMs) > 300000) {
+      saidMs = now ? now : 1;
+      terminal::printAsync("* %s's GPS time is %c1 s from ours: not corrected (check `gps` UTC on both boards)",
+                           net::nodeLabel(addr), err < 0 ? '-' : '+');
+    }
+    return;
+  }
   if (s_secsCheckMs && (int32_t)(now - s_secsCheckMs) < 20000) return;
   s_secsCheckMs = now ? now : 1;
   if (err < 0) {
@@ -206,7 +222,7 @@ static bool gpsAgreesWithNet(uint32_t now) {
   static uint32_t saidMs = 0, fixedMs = 0;
   int64_t a = err < 0 ? -err : err;
   int64_t k = (a + 500000) / 1000000, resid = a - k * 1000000;
-  bool whole = k >= 1 && k <= 30 && resid <= 20000 && resid >= -20000;
+  bool whole = k >= LEAP_MIN_S && k <= 30 && resid <= 20000 && resid >= -20000;
   if (whole && err > 0 && (!fixedMs || (int32_t)(now - fixedMs) > 5000)) {
     fixedMs = now ? now : 1;
     timebase::addGpsSecondsFix((int)k);
@@ -289,8 +305,7 @@ void loop() {
         if (havePps) {
           if (now - s_startMs >= listenMs) goGps();
         } else {
-          if (listenMs < FREE_LISTEN_MIN_MS) listenMs = FREE_LISTEN_MIN_MS;
-          if (now - s_startMs >= listenMs + s_jitterMs) goFree("No time source heard");
+          if (now - s_startMs >= listenMs + FREE_LISTEN_EXTRA_MS + s_jitterMs) goFree("No time source heard");
         }
       }
       break;
@@ -489,7 +504,7 @@ void onScoutBeacon(uint8_t srcAddr, const uint8_t* p, size_t plen, int64_t rxLoc
     // (our source has no leap-second count yet). Announce it; our source corrects.
     int64_t a = -d;
     int64_t k = (a + 500000) / 1000000, resid = a - k * 1000000;
-    if (kind != KIND_GPS || d > 0 || k < 1 || k > 30 || resid > 20000 || resid < -20000) return;
+    if (kind != KIND_GPS || d > 0 || k < LEAP_MIN_S || k > 30 || resid > 20000 || resid < -20000) return;
   } else if (!better(kind, id, ourKind, ourId)) {
     return;
   }

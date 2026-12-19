@@ -4,6 +4,7 @@
 #include "timebase.h"
 #include <TinyGPSPlus.h>
 #include <esp_timer.h>
+#include <stdint.h>
 
 namespace gps {
 
@@ -13,6 +14,11 @@ static HardwareSerial& s_uart = Serial2;
 static volatile int64_t s_ppsLocalUs = 0;
 static volatile uint32_t s_ppsCount = 0;
 static uint32_t s_ppsUsed = 0;
+static int64_t s_pairOff = INT64_MIN;  // NMEA second minus PPS edge count of the last pairing
+static uint8_t s_pairRun = 0;          // pairings in a row with that offset
+static uint32_t s_pairSlips = 0;       // pairings dropped as 1 s off (read late)
+static int64_t s_rawUtcSecs = 0;       // last paired NMEA second, as the GPS said it
+static int64_t s_rawLocal = -1;        // local time of that PPS edge
 static uint32_t s_bytes = 0;
 static uint32_t s_lastByteMs = 0;
 
@@ -93,7 +99,20 @@ void loop() {
       s_ppsUsed = count;
       int64_t days = daysFromCivil(s_gps.date.year(), s_gps.date.month(), s_gps.date.day());
       int64_t secs = days * 86400 + s_gps.time.hour() * 3600 + s_gps.time.minute() * 60 + s_gps.time.second();
-      timebase::syncFromPps(secs * 1000000LL, ppsLocal);
+      // A sentence read late (the main loop busy past the next edge) pairs with
+      // the wrong edge, 1 s off. NMEA second minus edge count stays the same for
+      // good pairings: use one only when the last pairing agreed with it.
+      int64_t off = secs - (int64_t)count;
+      if (off == s_pairOff) {
+        if (s_pairRun < 255) s_pairRun++;
+      } else {
+        if (s_pairRun >= 2) s_pairSlips++;
+        s_pairOff = off;
+        s_pairRun = 1;
+      }
+      s_rawUtcSecs = secs;
+      s_rawLocal = ppsLocal;
+      if (s_pairRun >= 2) timebase::syncFromPps(secs * 1000000LL, ppsLocal);
     }
   }
 }
@@ -168,6 +187,15 @@ void printStatus(Print& out) {
   } else {
     int64_t age = (timebase::localUs() - s_ppsLocalUs) / 1000;
     out.printf("PPS:  %lu pulses, last %lld ms ago\r\n", (unsigned long)pc, (long long)age);
+  }
+  if (s_rawLocal >= 0 && timebase::synced()) {
+    // Net time at the last paired edge against what this GPS said: whole seconds
+    // here mean the net and this GPS disagree (leap-second fix, or another board).
+    int64_t d = timebase::toNetwork(s_rawLocal) - s_rawUtcSecs * 1000000LL;
+    int64_t a = d < 0 ? -d : d;
+    out.printf("Net:  net time %c%lld.%03lld s from this GPS; leap-second fix %d s; pairings dropped %lu\r\n",
+               d < 0 ? '-' : '+', (long long)(a / 1000000), (long long)(a / 1000 % 1000), timebase::gpsSecondsFix(),
+               (unsigned long)s_pairSlips);
   }
 }
 
