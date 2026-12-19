@@ -404,6 +404,18 @@ int main() {
     CHECK(timebase::gpsSecondsFix() == f0 && restarts == r0, "took 1 s off for another GPS (fix %d)", timebase::gpsSecondsFix());
   }
 
+  printf("20. rejoin: a GPS node on a net of its own drops it and joins the net it hears\n");
+  {
+    const int64_t U = UTC + 99000000;  // still on its own GPS from test 19
+    timesrc::rejoin();
+    CHECK(timebase::source() == timebase::Src::None, "rejoin kept the old time");
+    for (int i = 0; i < 40; i++) { run(1000000); pps(g_localUs + U); }
+    CHECK(timebase::source() == timebase::Src::None, "took own GPS during the long listen");
+    beacon(0, 0x01000000, g_localUs + U - 1000000);  // the main net, 1 s behind this GPS
+    for (int i = 0; i < 20; i++) { run(1000000); pps(g_localUs + U); beacon(0, 0x01000000, timebase::nowUs()); }
+    CHECK(timebase::source() == timebase::Src::Beacon, "didn't stay on the net it heard");
+  }
+
   printf("%s\n", fails ? "FAILED" : "ALL PASSED");
   return fails ? 1 : 0;
 }

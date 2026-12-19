@@ -41,6 +41,11 @@ static const size_t PAYLOAD_LEN = 21;
 
 void begin();
 void loop();
+// Drop this node's time and net and listen again, longer than at boot, so it
+// joins the net it hears (its own GPS only takes over if it agrees). `rejoin`.
+void rejoin();
+// Scout the acquisition channel for other nets now (one epoch). `scout`.
+bool scoutNow();
 // A PKT_BEACON payload heard; rxLocalUs is the RX-done local time stamp.
 void onBeacon(uint8_t srcAddr, const uint8_t* p, size_t plen, int64_t rxLocalUs);
 // A PKT_BEACON heard while scouting (radio::startScout): another net's source.

@@ -25,7 +25,8 @@ static const int64_t STEP_US = 5000;          // bigger time changes: rejoin the
 
 static St s_st = St::Listen;
 static uint32_t s_startMs = 0;
-static uint32_t s_jitterMs = 0;  // random extra listen before going free-running, picked once
+static uint32_t s_jitterMs = 0;
+static bool s_longListen = false;  // `rejoin`: GPS waits as long as no-GPS before taking over  // random extra listen before going free-running, picked once
 // Without GPS, listen `set listen` plus 5 epochs before starting free-running.
 // A node listening on the acquisition channel hears a running net there only
 // once an epoch (127 slots, 15.24 s); GPS boards booted at the same time only
@@ -92,6 +93,16 @@ void begin() {
   s_annDone = false;
   s_nextScoutMs = 0;
   timebase::setSource(timebase::Src::None);
+  s_longListen = false;
+}
+
+void rejoin() {
+  begin();
+  s_longListen = true;
+  timebase::reset();
+  net::restart();
+  terminal::printAsync("* Rejoin: dropped this node's time and net, listening for up to %lu s",
+                       (unsigned long)(((uint32_t)g_settings.listenSec * 1000u + FREE_LISTEN_EXTRA_MS) / 1000u));
 }
 
 // A time step the net's slot schedule can't absorb: start over with the new time.
@@ -249,6 +260,15 @@ static void followRelayed(const char* why) {
   follow(s_relayKind, s_relayId, s_relayAddr, timebase::toNetwork(local) + s_relayDelta, local, why);
 }
 
+bool scoutNow() {
+  if (g_settings.timeMode != TimeMode::Auto || !g_settings.hop || !timebase::synced() || radio::scouting() || moving())
+    return false;
+  s_scouts++;
+  memset(s_scoutHeard, 0, sizeof s_scoutHeard);
+  radio::startScout(SCOUT_MS);
+  return true;
+}
+
 // Scout now and then: members of a free-running net every 2-5 min, members of
 // a GPS net every 2-5 min for its first 25 min and every 10-20 min after, and
 // a manager with nobody else on its net every 2-5 min whatever its time.
@@ -303,7 +323,7 @@ void loop() {
       {
         uint32_t listenMs = (uint32_t)g_settings.listenSec * 1000u;
         if (havePps) {
-          if (now - s_startMs >= listenMs) goGps();
+          if (now - s_startMs >= listenMs + (s_longListen ? FREE_LISTEN_EXTRA_MS : 0u)) goGps();
         } else {
           if (now - s_startMs >= listenMs + FREE_LISTEN_EXTRA_MS + s_jitterMs) goFree("No time source heard");
         }

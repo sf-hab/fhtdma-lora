@@ -88,6 +88,8 @@ static void help() {
       "  test on|off          test mode: send a ping every interval, log what is heard\r\n"
       "  stats [reset]        per-node packet counts, loss, RSSI, time error\r\n"
       "  who                  nodes on the net: call, address, slot, last heard, distance\r\n"
+      "  rejoin               drop this node's time and net, listen ~2 min, join the net heard\r\n"
+      "  scout                listen on the acquisition channel now for other nets (17 s)\r\n"
       "  pos                  my position and every position report heard (distance, bearing)\r\n"
       "  scan [all|reset]     idle-time channel survey: busy channels, other LoRa nets\r\n"
       "  survey on [s] [chan] drive survey: noise on every channel + GPS position as CSV (stops TX)\r\n"
@@ -976,6 +978,14 @@ static void runCommand(char* line) {
     cmdSet(a1, a2, a3 != nullptr);
   } else if (!strcasecmp(cmd, "pinscan")) {
     pinScan();
+  } else if (!strcasecmp(cmd, "rejoin")) {
+    timesrc::rejoin();
+  } else if (!strcasecmp(cmd, "scout")) {
+    if (timesrc::scoutNow())
+      Term.printf("Scouting the acquisition channel for %lu s; other time sources heard are listed.\r\n",
+                  (unsigned long)(127UL * SLOT_US / 1000000UL + 2));
+    else
+      Term.print("Can't scout now (needs time auto, hopping and sync; or a scout or net move is under way).\r\n");
   } else if (!strcasecmp(cmd, "reboot")) {
     Term.print("Rebooting...\r\n");
     Term.flush();

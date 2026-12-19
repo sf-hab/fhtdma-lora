@@ -18,6 +18,10 @@ scan [all|reset]     channel survey: busy channels, other LoRa nets, hop set, bl
 survey on [s] [chan] drive survey: noise on every channel + GPS position as CSV, no TX [5 s]
 survey off           end the drive survey (docs/noise-survey.md)
 pinscan              find which GPIO a signal (e.g. GPS TX) is wired to
+rejoin               drop this node's time and net and listen again (about 2 min at most),
+                     joining the net it hears; for a board stuck on a net of its own
+scout                listen on the acquisition channel now for one epoch (17 s) and list
+                     other nets' time sources and how far their time is from ours
 reboot
 
 -- Talking --
