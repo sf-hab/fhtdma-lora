@@ -43,10 +43,10 @@ class Print { public:
   size_t println(const char* s = "") { return 0; }
   size_t println(int v) { return 0; }
   size_t printf(const char* f, ...) __attribute__((format(printf, 2, 3))) { return 0; }
-  void flush() {}
+  virtual void flush() {}
 };
 class Stream : public Print { public:
-  int available() { return 0; } int read() { return -1; } int peek() { return -1; }
+  virtual int available() { return 0; } virtual int read() { return -1; } virtual int peek() { return -1; }
   size_t readBytes(uint8_t* b, size_t n) { return 0; }
 };
 class HardwareSerial : public Stream { public:

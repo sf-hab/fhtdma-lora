@@ -14,6 +14,7 @@
 #include "pos.h"
 #include "msg.h"
 #include "bridge.h"
+#include "ble.h"
 #include "apc.h"
 #include "radio.h"
 #include "settings.h"
@@ -75,6 +76,8 @@ void setup() {
     step("audio");
     audio::begin();
   }
+  step("ble");
+  ble::begin();
   step("done");
   terminal::begin();
   enableLoopWDT();  // loop() must come round within WDT_TIMEOUT_S (wdt.h)
@@ -91,6 +94,7 @@ void loop() {
   bridge::loop();
   apc::loop();
   terminal::loop();
+  ble::loop();
   survey::loop();
   display::loop();
   audio::loop();

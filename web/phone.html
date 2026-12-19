@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>FH-TDMA phone terminal</title>
-<meta name="claude:search" content="A phone terminal for an FH-TDMA LoRa node connected by USB cable. Big buttons run common node commands, a node list is parsed from who, texts and @CALL direct texts are sent from a composer, and a narrow scrolling log can be saved. Like a serial terminal app laid out for a phone.">
+<meta name="claude:search" content="A phone terminal for an FH-TDMA LoRa node connected by USB cable or Bluetooth. Big buttons run common node commands, a node list is parsed from who, texts and @CALL direct texts are sent from a composer, and a narrow scrolling log can be saved. Like a serial terminal app laid out for a phone.">
 <meta name="theme-color" content="#e4002b">
 <style>
 /* VOICE: a bench tool, plain and quick to hit with a thumb
@@ -143,6 +143,7 @@ dialog::backdrop{background:#0008}
       <button data-c="scan all">Scan<small>all channels</small></button>
       <button id="kSurv">Survey<small id="kSurvS">noise drive: off</small></button>
       <button id="kBoot">Reboot<small>restart board</small></button>
+      <button id="kBle">Bluetooth<small id="kBleS">set ble on/off</small></button>
     </div>
     <div class="lab">Any command</div>
     <div class="row"><input id="raw" placeholder="e.g. set power 10" autocomplete="off" autocapitalize="none" enterkeyhint="send"><button id="bRaw">Run</button></div>
@@ -281,6 +282,36 @@ class UsbLink {
   async close() { this.alive = false; try { await this.dev.close(); } catch (e) {} }
 }
 
+// Bluetooth LE: the node's terminal over the Nordic UART Service (`set ble on` on the node).
+const NUS = '6e400001-b5a3-f393-e0a9-e50e24dcca9e';
+const NUS_RX = '6e400002-b5a3-f393-e0a9-e50e24dcca9e';   // page writes
+const NUS_TX = '6e400003-b5a3-f393-e0a9-e50e24dcca9e';   // node notifies
+class BleLink {
+  constructor(dev) { this.dev = dev; this.name = 'Bluetooth'; this.chain = Promise.resolve(); }
+  async open(onData) {
+    const gatt = await this.dev.gatt.connect();
+    let svc;
+    try { svc = await gatt.getPrimaryService(NUS); }
+    catch (e) { gatt.disconnect(); throw new Error('this device has no FH-TDMA Bluetooth terminal'); }
+    this.rx = await svc.getCharacteristic(NUS_RX);
+    this.tx = await svc.getCharacteristic(NUS_TX);
+    this.tx.addEventListener('characteristicvaluechanged', e => {
+      const v = e.target.value;
+      onData(new Uint8Array(v.buffer, v.byteOffset, v.byteLength));
+    });
+    await this.tx.startNotifications();
+    this.dev.addEventListener('gattserverdisconnected', () => { if (this.alive) { this.alive = false; this.onLost && this.onLost(); } });
+    this.alive = true;
+    this.name = this.dev.name || 'Bluetooth';
+  }
+  // One GATT write at a time; a long line goes as a long write (the node takes up to 512 bytes).
+  write(bytes) {
+    const run = async () => { for (let i = 0; i < bytes.length; i += 128) await this.rx.writeValueWithResponse(bytes.slice(i, i + 128)); };
+    return (this.chain = this.chain.then(run, run));
+  }
+  async close() { this.alive = false; try { this.dev.gatt.disconnect(); } catch (e) {} }
+}
+
 // Demo: a pretend node so the page can be tried without a board.
 class DemoLink {
   constructor() { this.name = 'demo'; this.mode = 'cmd'; }
@@ -325,7 +356,7 @@ const dec = new TextDecoder();
 const logLines = [];           // {t, s, k}
 let capture = null;            // lines of the reply to the last command
 let whoRows = null, gpsRows = null;
-let nodes = [], myCall = '', monitor = null, test = null, unread = 0;
+let nodes = [], myCall = '', monitor = null, test = null, bleOn = null, unread = 0;
 const msgs = [];
 // Drive survey (`survey on`): its CSV rows, kept apart from the log so they are never trimmed.
 const surv = { on: null, header: '', rows: [] };
@@ -399,6 +430,8 @@ function parse(l) {
   if (/^Drive survey on:/.test(l)) { surv.on = true; drawModes(); }
   // modes
   if ((m = l.match(/^Texts addressed to other nodes \(@CALL\): (shown|hidden)/))) { monitor = m[1] === 'shown'; drawModes(); }
+  if ((m = l.match(/^  ble\s+(on|off)/)) || (m = l.match(/^Bluetooth terminal (on|off)/))) { bleOn = m[1] === 'on'; drawModes(); }
+  if ((m = l.match(/^Bluetooth: (off|on|FH-)/))) { bleOn = m[1] !== 'off'; drawModes(); }
   if (/^Test mode on/.test(l)) { test = true; drawModes(); }
   if (/^Test mode (off|is off)/.test(l)) { test = false; drawModes(); }
   if (/^Test mode is on/.test(l)) { test = true; drawModes(); }
@@ -454,6 +487,8 @@ function drawModes() {
   $('kTest').classList.toggle('act', !!test);
   $('kSurvS').textContent = surv.on ? `on: ${surv.rows.length} rows` : surv.rows.length ? `off: ${surv.rows.length} rows kept` : 'noise drive: off';
   $('kSurv').classList.toggle('act', !!surv.on);
+  $('kBleS').textContent = bleOn == null ? 'set ble on/off' : bleOn ? 'on: FH-' + (myCall || 'mycall') : 'off';
+  $('kBle').classList.toggle('act', !!bleOn);
 }
 function addMsg(x) {
   x.t = new Date();
@@ -520,11 +555,13 @@ async function connect(kind) {
     let l;
     if (kind === 'demo') l = new DemoLink();
     else if (kind === 'serial') l = new SerialLink(await navigator.serial.requestPort());
+    else if (kind === 'ble') l = new BleLink(await navigator.bluetooth.requestDevice({ filters: [{ services: [NUS] }, { namePrefix: 'FH-' }], optionalServices: [NUS] }));
     else l = new UsbLink(await navigator.usb.requestDevice({ filters: USB_FILTERS }));
     await useLink(l);
   } catch (e) {
     if (e.name === 'NotFoundError') return;        // picker closed
     let hint = '';
+    if (kind === 'ble') hint = ' Check that Bluetooth is on, the node has `set ble on` (then a reboot), and no other phone or app is connected to it.';
     if (/Access denied|claim|SecurityError/i.test(e.message + e.name)) hint = isAndroid ? ' Another app may have the USB port open: close serial terminal apps, unplug and plug the board in again.' : ' On a PC the system driver owns the port: use the Web Serial choice instead.';
     showErr(esc('Could not connect: ' + e.message + '.' + hint));
   }
@@ -548,8 +585,9 @@ $('bConn').onclick = async () => {
   if (navigator.usb) opts.push(['USB cable', 'usb']);
   if (navigator.serial) opts.push([navigator.usb ? 'Web Serial port' : 'USB serial port', 'serial']);
   if (!isAndroid) opts.reverse();
+  if (navigator.bluetooth) opts.push(['Bluetooth', 'ble']);
   opts.push(['Demo node (no board)', 'demo']);
-  const i = await ask(opts.length > 1 ? 'Connect how?' : 'This browser has no USB access here. Try the demo?', [...opts.map(o => o[0]), 'Cancel'], 0);
+  const i = await ask(opts.length > 1 ? 'Connect how?' : 'This browser has no USB or Bluetooth access here. Try the demo?', [...opts.map(o => o[0]), 'Cancel'], 0);
   if (i < opts.length) connect(opts[i][1]);
 };
 
@@ -559,6 +597,15 @@ $('bWho').onclick = () => cmd('who');
 $('bGps').onclick = () => cmd('gps');
 $('kText').onclick = () => { if (!link) return showErr('Connect to a node first.'); queue(async () => { if (mode === 'text') { await sendRaw('exit\r'); await waitMode('cmd'); } else { await sendRaw('text\r'); await waitMode('text'); } }); };
 $('kMon').onclick = () => cmd('set monitor ' + (monitor ? 'off' : 'on'));
+$('kBle').onclick = async () => {
+  if (!link) return showErr('Connect to a node first.');
+  const on = !bleOn;
+  const msg = on ? 'Turn the Bluetooth terminal on? The board reboots to start it, then shows up as FH-' + (myCall || '<mycall>') + '.'
+                 : 'Turn the Bluetooth terminal off? The board reboots' + (link instanceof BleLink ? ', and this Bluetooth connection ends.' : '.');
+  if (await ask(msg, [on ? 'Turn on and reboot' : 'Turn off and reboot', 'Cancel'], 0) !== 0) return;
+  await cmd('set ble ' + (on ? 'on' : 'off'));
+  cmd('reboot');
+};
 $('kTest').onclick = () => cmd('test ' + (test ? 'off' : 'on'));
 $('kSurv').onclick = async () => {
   if (surv.on) return cmd('survey off');
@@ -614,7 +661,7 @@ function tab(t) {
 document.querySelectorAll('nav [data-t]').forEach(b => b.onclick = () => tab(b.dataset.t));
 
 if (navigator.usb) navigator.usb.addEventListener('disconnect', e => { if (link && link.dev === e.device) { link.alive = false; link = null; setMode('?'); addLog('page: USB unplugged', 'e'); } });
-if (!navigator.usb && !navigator.serial) showErr(window.isSecureContext ? 'This browser has no USB access. Use Chrome on Android, or Chrome or Edge on a PC. Demo node still works.' : 'USB needs a secure (https) page. Demo node still works.');
+if (!navigator.usb && !navigator.serial && !navigator.bluetooth) showErr(window.isSecureContext ? 'This browser has no USB or Bluetooth access. Use Chrome on Android, or Chrome or Edge on a PC. Demo node still works.' : 'USB and Bluetooth need a secure (https) page. Demo node still works.');
 setMode('?');
 drawModes();
 }

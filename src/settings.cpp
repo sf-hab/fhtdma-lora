@@ -50,6 +50,7 @@ static void defaults() {
   g_settings.fixedFreq = false;
   g_settings.netMove = true;
   g_settings.monitor = false;
+  g_settings.ble = false;
   g_settings.base70kHz = (uint32_t)(CH70_BASE_MHZ * 1000.0f + 0.5f);
   g_settings.narrowBw = false;
   g_settings.hopBusyPct = 20;
@@ -148,6 +149,7 @@ void settingsLoad() {
   g_settings.powerSave = prefs.getBool("psave", g_settings.powerSave);
   g_settings.lightSleep = prefs.getBool("lslp", g_settings.lightSleep);
   g_settings.bridge = prefs.getBool("brg", g_settings.bridge);
+  g_settings.ble = prefs.getBool("ble", g_settings.ble);
   g_settings.fixedFreq = prefs.getBool("fixf", g_settings.fixedFreq);
   g_settings.netMove = prefs.getBool("nmove", g_settings.netMove);
   g_settings.monitor = prefs.getBool("mon", g_settings.monitor);
@@ -229,6 +231,7 @@ void settingsSave() {
   prefs.putBool("psave", g_settings.powerSave);
   prefs.putBool("lslp", g_settings.lightSleep);
   prefs.putBool("brg", g_settings.bridge);
+  prefs.putBool("ble", g_settings.ble);
   prefs.putBool("fixf", g_settings.fixedFreq);
   prefs.putBool("nmove", g_settings.netMove);
   prefs.putBool("mon", g_settings.monitor);

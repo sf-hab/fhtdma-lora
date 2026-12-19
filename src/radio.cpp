@@ -12,6 +12,7 @@
 #include <SPI.h>
 #include <esp_timer.h>
 #include "terminal.h"
+#include "ble.h"
 #include "wdt.h"
 #include <esp_sleep.h>
 #if defined(BOARD_HELTEC_V3)
@@ -365,6 +366,7 @@ static int64_t s_asleepSlot = -1;  // slot with the radio in standby (power save
 static const uint32_t LS_QUIET_MS = 120000;
 static bool lightSleepOk() {
   if (!g_settings.powerSave || !g_settings.lightSleep || g_settings.voiceOn) return false;
+  if (ble::running()) return false;  // Bluetooth keeps the radio controller awake
   if (g_settings.timeMode == TimeMode::Gps || timebase::source() == timebase::Src::Pps) return false;
   uint32_t now = millis(), typed = terminal::lastInputMs();
   if (now < LS_QUIET_MS) return false;

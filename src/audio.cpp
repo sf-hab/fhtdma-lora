@@ -1,4 +1,5 @@
 #include "audio.h"
+#include "terminal.h"
 #include "config.h"
 #include "settings.h"
 #include "voice.h"
@@ -221,7 +222,7 @@ void loop() {
   } else if (raw != s_pttStable && now - s_pttChangeMs >= PTT_DEBOUNCE_MS) {
     s_pttStable = raw;
     s_pttDown = raw;
-    Serial.print(raw ? "[PTT down]\r\n" : "[PTT up]\r\n");
+    terminal::out().print(raw ? "[PTT down]\r\n" : "[PTT up]\r\n");
   }
   if (s_meter && s_ok && now - s_meterMs >= 500) {
     s_meterMs = now;
@@ -232,7 +233,7 @@ void loop() {
     char bar[31];
     memset(bar, '#', bars);
     bar[bars] = 0;
-    Serial.printf("mic %6.1f dBFS rms %6.1f peak %s%s\r\n", r, (float)s_peakDb, s_pttDown ? "PTT " : "", bar);
+    terminal::out().printf("mic %6.1f dBFS rms %6.1f peak %s%s\r\n", r, (float)s_peakDb, s_pttDown ? "PTT " : "", bar);
   }
 }
 

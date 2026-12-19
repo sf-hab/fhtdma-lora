@@ -6,6 +6,7 @@
 #include "radio.h"
 #include "settings.h"
 #include "terminal.h"
+#include "ble.h"
 #include "timebase.h"
 #include "timesrc.h"
 #include "net.h"
@@ -424,6 +425,7 @@ void printStatus(Print& out) {
   }
   msg::printStatus(out);
   bridge::printStatus(out);
+  ble::printStatus(out);
   if (g_settings.powerSave) {
     const radio::Counters& c = radio::counters();
     out.printf("Power save: on, radio asleep in %.0f%% of slots, CPU %lu MHz, display off\r\n",

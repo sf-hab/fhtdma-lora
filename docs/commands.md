@@ -38,6 +38,8 @@ set gps <rx> [tx] [pps]  GPS pins on the ESP32 (reboot to apply)
 set powersave on|off tracker: radio sleeps in unneeded slots, CPU 80 MHz, OLED off,
                      GPS power save (not in time mode gps) [off]
 set bridge on|off    node at a Pi bridge: $FHB lines on USB, no echo or prompt [off]
+set ble on|off       Bluetooth LE terminal as FH-<mycall> for the phone page or a BLE serial
+                     app; no pairing PIN; reboot to apply [off]
 set lightsleep on|off with powersave: ESP32 light sleep in those slots; not in time mode
                      gps; waits 2 min after boot or typing [off]
 
