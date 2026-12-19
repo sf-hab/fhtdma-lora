@@ -23,10 +23,12 @@ static const int64_t STEP_US = 5000;          // bigger time changes: rejoin the
 static St s_st = St::Listen;
 static uint32_t s_startMs = 0;
 static uint32_t s_jitterMs = 0;  // random extra listen before going free-running, picked once
-// Without GPS, listen at least 3 epochs before starting free-running: a node
-// listening on the acquisition channel hears a running net there once an epoch
-// (127 slots, 15.24 s), and starting a net of its own costs a merge later.
-static const uint32_t FREE_LISTEN_MIN_MS = 3u * 127u * (SLOT_US / 1000u) + 1000u;
+// Without GPS, listen `set listen` plus 5 epochs before starting free-running.
+// A node listening on the acquisition channel hears a running net there only
+// once an epoch (127 slots, 15.24 s); GPS boards booted at the same time only
+// start beaconing after `set listen`, and their first beacons may collide until
+// all but one stop. Starting a net of its own costs a merge minutes later.
+static const uint32_t FREE_LISTEN_EXTRA_MS = 5u * 127u * (SLOT_US / 1000u);
 static uint8_t s_kind = 0xFF;        // followed source
 static uint32_t s_id = 0;
 static uint8_t s_addr = 0xFF;
@@ -289,8 +291,7 @@ void loop() {
         if (havePps) {
           if (now - s_startMs >= listenMs) goGps();
         } else {
-          if (listenMs < FREE_LISTEN_MIN_MS) listenMs = FREE_LISTEN_MIN_MS;
-          if (now - s_startMs >= listenMs + s_jitterMs) goFree("No time source heard");
+          if (now - s_startMs >= listenMs + FREE_LISTEN_EXTRA_MS + s_jitterMs) goFree("No time source heard");
         }
       }
       break;

@@ -22,9 +22,10 @@ free-running one, and between two of the same kind the lower permanent ID wins.
   (and then hands it over to UTC, below) instead of starting a second one.
 - A node without GPS follows the best source whose beacons it hears.
 - A node without GPS that hears no source after start becomes the time source itself,
-  running on its own crystal (free-running). It listens at least 47 s first (`set listen`
-  if longer): a running net reaches the acquisition channel once an epoch (15.24 s), and
-  3 epochs make missing it unlikely.
+  running on its own crystal (free-running). It listens `set listen` (default 20 s) plus
+  5 epochs, about 96 s, first: a running net reaches the acquisition channel only once an
+  epoch (15.24 s), and GPS boards started at the same time begin beaconing only after
+  `set listen`. A net with no GPS at all therefore takes about 1.5 minutes to start.
 - A free-running source that hears a better source gives way and follows it.
 - If the source goes quiet for 25 s, its followers keep their time (holdover). After a
   random wait of up to 15 s, one of them takes over as the source with that same time,
