@@ -78,8 +78,10 @@ int main() {
   printf("1. nothing heard: becomes the free-running source\n");
   run(10000000);
   CHECK(!timebase::synced(), "synced before the listen time");
+  run(25000000);
+  CHECK(!timebase::synced(), "free-running before 3 epochs of listening");
   run(15000000);
-  CHECK(timesrc::beaconing() && timebase::synced(), "not the source after 25 s");
+  CHECK(timesrc::beaconing() && timebase::synced(), "not the source after 50 s");
   CHECK(timebase::quality() == timebase::Quality::Reference, "quality not reference");
 
   printf("2. a free-running source with a lower ID: gives way and follows it\n");
@@ -167,7 +169,7 @@ int main() {
   timebase::reset();
   timesrc::begin();
   g_settings.powerSave = true;  // PPS ignored from here on: no own GPS
-  run(25000000);
+  run(52000000);
   CHECK(timebase::source() == timebase::Src::Self, "not free-running before scenario 9");
   {
     int r0 = restarts;
@@ -254,7 +256,7 @@ int main() {
   timesrc::begin();
   g_role = net::Role::Manager;
   g_members = 0;
-  run(25000000);
+  run(52000000);
   CHECK(timebase::source() == timebase::Src::Self, "not free-running before scenario 12");
   {
     int s0 = g_scoutStarts;
@@ -277,7 +279,7 @@ int main() {
   timebase::reset();
   timesrc::begin();
   g_members = 3;
-  run(25000000);
+  run(52000000);
   {
     int r0 = restarts;
     beacon(1, 0x20000000, timebase::nowUs(), 9999999);  // announcement in a member's slot

@@ -18,6 +18,11 @@ static const int64_t STEP_US = 5000;          // bigger time changes: rejoin the
 
 static St s_st = St::Listen;
 static uint32_t s_startMs = 0;
+static uint32_t s_jitterMs = 0;  // random extra listen before going free-running, picked once
+// Without GPS, listen at least 3 epochs before starting free-running: a node
+// listening on the acquisition channel hears a running net there once an epoch
+// (127 slots, 15.24 s), and starting a net of its own costs a merge later.
+static const uint32_t FREE_LISTEN_MIN_MS = 3u * 127u * (SLOT_US / 1000u) + 1000u;
 static uint8_t s_kind = 0xFF;        // followed source
 static uint32_t s_id = 0;
 static uint8_t s_addr = 0xFF;
@@ -64,6 +69,7 @@ static bool ago(uint32_t t, uint32_t ms) { return t && millis() - t < ms; }
 void begin() {
   s_st = St::Listen;
   s_startMs = millis();
+  s_jitterMs = (uint32_t)random(0, 3000);
   s_kind = 0xFF;
   s_id = 0;
   s_heardMs = 0;
@@ -273,9 +279,14 @@ void loop() {
     case St::Listen:
       // Even with a GPS fix, listen first: a net already running on free-running
       // time is joined and then handed over to GPS time, not split off.
-      if (now - s_startMs >= (uint32_t)g_settings.listenSec * 1000u + (havePps ? 0u : (uint32_t)random(0, 3000))) {
-        if (havePps) goGps();
-        else goFree("No time source heard");
+      {
+        uint32_t listenMs = (uint32_t)g_settings.listenSec * 1000u;
+        if (havePps) {
+          if (now - s_startMs >= listenMs) goGps();
+        } else {
+          if (listenMs < FREE_LISTEN_MIN_MS) listenMs = FREE_LISTEN_MIN_MS;
+          if (now - s_startMs >= listenMs + s_jitterMs) goFree("No time source heard");
+        }
       }
       break;
     case St::Follow:
