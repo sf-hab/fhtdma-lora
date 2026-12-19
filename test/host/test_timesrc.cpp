@@ -391,6 +391,19 @@ int main() {
   }
   g_settings.powerSave = false;
 
+  printf("19. another GPS 1 s earlier: a pairing slip, not a leap second: no correction\n");
+  timebase::reset();
+  timesrc::begin();
+  {
+    const int64_t U = UTC + 99000000;
+    run(7000000);
+    for (int i = 0; i < 25; i++) { run(1000000); pps(g_localUs + U); }
+    CHECK(timebase::source() == timebase::Src::Pps, "not on own GPS");
+    int f0 = timebase::gpsSecondsFix(), r0 = restarts;
+    for (int i = 0; i < 30; i++) { run(1000000); pps(g_localUs + U); beacon(0, 0x01000000, timebase::nowUs() - 1000000); }
+    CHECK(timebase::gpsSecondsFix() == f0 && restarts == r0, "took 1 s off for another GPS (fix %d)", timebase::gpsSecondsFix());
+  }
+
   printf("%s\n", fails ? "FAILED" : "ALL PASSED");
   return fails ? 1 : 0;
 }

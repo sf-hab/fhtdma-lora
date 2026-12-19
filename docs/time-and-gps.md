@@ -76,10 +76,15 @@ still scout every 10 to 20 minutes, since a board can drop out and come back on 
 time at any point. A manager with nobody else on its net scouts every 2 to 5 minutes,
 whatever its time. Each scout prints the other time sources it heard and how far their
 time is from this net's (`* Scout heard time source ...`). A node on its own GPS that
-hears another GPS source whole seconds earlier takes those seconds off its GPS time and
-rejoins (`* GPS time here is 3 s ahead ...`); when its own GPS later gets the leap-second
+hears another GPS source 2 or more whole seconds earlier takes those seconds off its GPS
+time and rejoins (`* GPS time here is 3 s ahead ...`); when its own GPS later gets the leap-second
 count and jumps back, the correction is dropped again without another step. A member
 whose GPS source is the one ahead announces the earlier source, and the source corrects.
+Exactly 1 s apart is never corrected: a u-blox's built-in leap-second count is at least
+2 s out of date, so 1 s means one board paired its PPS edge with the wrong NMEA
+sentence. Each board now drops a pairing that disagrees with the one before it, and
+`gps` shows how far the net's time is from that board's own GPS, its leap-second fix and
+how many pairings it dropped (`Net:` line).
 A node that joined a GPS-timed net and then gets its own GPS fix moves to its own GPS
 time only if it agrees with the net's. If its GPS is whole seconds ahead it takes those
 seconds off first; any other difference keeps it on the net's time

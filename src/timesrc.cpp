@@ -18,6 +18,9 @@ static const uint32_t TAKEOVER_MAX_MS = 15000; // random wait before taking over
 // and take over only a GPS source meanwhile. Another GPS node in the net starts
 // beaconing within LOST_MS; a free-running takeover would split the net.
 static const uint32_t GPS_HOLD_MS = 10u * 60u * 1000u;
+// Smallest whole-second gap taken for a missing leap-second count: a u-blox's
+// built-in count is at least 2 s old (NEO-6M: 3 s). A 1 s gap is a pairing slip.
+static const int64_t LEAP_MIN_S = 2;
 static const int64_t STEP_US = 5000;          // bigger time changes: rejoin the net
 
 static St s_st = St::Listen;
@@ -182,6 +185,17 @@ static void gpsSecondsCheck(int64_t remote, int64_t rxLocal, uint8_t addr) {
   int64_t resid = a - k * 1000000;
   if (k < 1 || k > 30 || resid > 20000 || resid < -20000) return;  // not a leap-second difference
   uint32_t now = millis();
+  if (k < LEAP_MIN_S) {
+    // 1 s: more likely a GPS time pairing slip on one board than a missing
+    // leap-second count (2 s or more on any u-blox). Neither side corrects.
+    static uint32_t saidMs = 0;
+    if (!saidMs || (int32_t)(now - saidMs) > 300000) {
+      saidMs = now ? now : 1;
+      terminal::printAsync("* %s's GPS time is %c1 s from ours: not corrected (check `gps` UTC on both boards)",
+                           net::nodeLabel(addr), err < 0 ? '-' : '+');
+    }
+    return;
+  }
   if (s_secsCheckMs && (int32_t)(now - s_secsCheckMs) < 20000) return;
   s_secsCheckMs = now ? now : 1;
   if (err < 0) {
@@ -208,7 +222,7 @@ static bool gpsAgreesWithNet(uint32_t now) {
   static uint32_t saidMs = 0, fixedMs = 0;
   int64_t a = err < 0 ? -err : err;
   int64_t k = (a + 500000) / 1000000, resid = a - k * 1000000;
-  bool whole = k >= 1 && k <= 30 && resid <= 20000 && resid >= -20000;
+  bool whole = k >= LEAP_MIN_S && k <= 30 && resid <= 20000 && resid >= -20000;
   if (whole && err > 0 && (!fixedMs || (int32_t)(now - fixedMs) > 5000)) {
     fixedMs = now ? now : 1;
     timebase::addGpsSecondsFix((int)k);
@@ -490,7 +504,7 @@ void onScoutBeacon(uint8_t srcAddr, const uint8_t* p, size_t plen, int64_t rxLoc
     // (our source has no leap-second count yet). Announce it; our source corrects.
     int64_t a = -d;
     int64_t k = (a + 500000) / 1000000, resid = a - k * 1000000;
-    if (kind != KIND_GPS || d > 0 || k < 1 || k > 30 || resid > 20000 || resid < -20000) return;
+    if (kind != KIND_GPS || d > 0 || k < LEAP_MIN_S || k > 30 || resid > 20000 || resid < -20000) return;
   } else if (!better(kind, id, ourKind, ourId)) {
     return;
   }
